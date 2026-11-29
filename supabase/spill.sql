@@ -27,7 +27,9 @@ create table public.rounds (
   id uuid primary key default gen_random_uuid(),
   room_id uuid not null references public.rooms (id) on delete cascade,
   started_at timestamptz not null default now(),
-  ends_at timestamptz not null
+  ends_at timestamptz not null,
+  -- Temaene oppgavene trekkes fra. Null betyr alle.
+  topics text[]
 );
 
 create table public.round_regions (
@@ -127,7 +129,8 @@ as $$
 $$;
 
 -- Starter en ny runde i rommet. Forrige runde i rommet slettes. Andre rom berøres ikke.
-create function public.moc_start_round(p_room uuid, p_minutes integer)
+-- p_topics er temaene oppgavene skal trekkes fra. Null betyr alle.
+create function public.moc_start_round(p_room uuid, p_minutes integer, p_topics text[] default null)
 returns uuid
 language plpgsql
 set search_path = ''
@@ -160,8 +163,8 @@ begin
   end if;
 
   delete from public.rounds where room_id = p_room;
-  insert into public.rounds (room_id, ends_at)
-    values (p_room, now() + make_interval(mins => p_minutes))
+  insert into public.rounds (room_id, ends_at, topics)
+    values (p_room, now() + make_interval(mins => p_minutes), p_topics)
     returning id into v_round;
 
   insert into public.round_regions (round_id, region_id, defenders)
@@ -371,13 +374,13 @@ $$;
 
 -- Funksjonene stoler på spiller-id-en de får, så bare Edge Functions får kalle dem
 revoke execute on function
-  public.moc_active_round(uuid), public.moc_start_round(uuid, integer), public.moc_end_round(uuid),
+  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 from public, anon, authenticated;
 
 grant execute on function
-  public.moc_active_round(uuid), public.moc_start_round(uuid, integer), public.moc_end_round(uuid),
+  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 to service_role;

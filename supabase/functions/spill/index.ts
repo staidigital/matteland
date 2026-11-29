@@ -35,7 +35,7 @@ async function nyOppgave(spiller: string, rom: string, niva: unknown) {
   // Hvert rom har sin egen runde
   const { data: runde } = await db
     .from('rounds')
-    .select('id')
+    .select('id, topics')
     .eq('room_id', rom)
     .gt('ends_at', new Date().toISOString())
     .maybeSingle()
@@ -61,8 +61,12 @@ async function nyOppgave(spiller: string, rom: string, niva: unknown) {
     .limit(2000)
   const rader = (tidligere ?? []) as { topic: string; sporsmal: string | null }[]
 
-  // Spilleren velger bare nivå. Temaet trekkes, men aldri det samme to ganger på rad.
-  const mulige = TEMAER.filter((t) => t !== rader[0]?.topic)
+  // Spilleren velger bare nivå. Temaet trekkes blant dem læreren valgte, men aldri det samme to ganger på rad.
+  const valgte = (runde.topics as string[] | null) ?? []
+  const tillatte = TEMAER.filter((t) => valgte.length === 0 || valgte.includes(t))
+  const temaer = tillatte.length > 0 ? tillatte : [...TEMAER]
+  const uten = temaer.filter((t) => t !== rader[0]?.topic)
+  const mulige = uten.length > 0 ? uten : temaer
   const tema: Tema = mulige[Math.floor(Math.random() * mulige.length)]
   const brukte = rader.filter((rad) => rad.topic === tema && rad.sporsmal).map((rad) => rad.sporsmal as string)
   const oppgave = lagOppgave(tema, niva as number, brukte)

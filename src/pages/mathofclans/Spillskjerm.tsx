@@ -1,18 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Kart, { OMRADER } from './Kart.tsx'
 import Matte from './Matte.tsx'
+import { TEMAER } from './temaer.ts'
 import type { Effekt, Klan, Spillerstatus, Tilstand } from './useRunde.ts'
 
 export type Handling = (innhold: Record<string, unknown>) => Promise<{ data?: Record<string, never> & Record<string, unknown>; feil?: string }>
-
-const TEMAER = [
-  { id: 'brok', navn: 'Brøk', sted: 'Fraction Swamp' },
-  { id: 'algebra', navn: 'Algebra', sted: 'Algebra Desert' },
-  { id: 'potens', navn: 'Potenser', sted: 'Power Peaks' },
-  { id: 'likning', navn: 'Likninger', sted: 'Equation Plains' },
-  { id: 'andregrad', navn: 'Andregrad', sted: 'Parabola Bay' },
-  { id: 'funksjon', navn: 'Funksjoner', sted: 'Function Mountains' },
-]
 
 const NIVAER = [
   { niva: 1, navn: 'Lett', soldater: 4, gull: 2 },

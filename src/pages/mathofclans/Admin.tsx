@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { FunctionsHttpError } from '@supabase/supabase-js'
 import { erHovedadmin, kanAdministrere, supabase, useSesjon } from './supabase.ts'
+import { TEMAER } from './temaer.ts'
 import './mathofclans.css'
 
 type Spiller = { id: string; brukernavn: string; passord: string; klan: string | null; med: boolean }
 type Klan = { id: string; name: string }
-type Runde = { ends_at: string }
+type Runde = { ends_at: string; topics: string[] | null }
 type Rom = { id: string; navn: string; eier: string }
 
 const ADJEKTIV = ['rask', 'modig', 'klok', 'sterk', 'stille', 'vill', 'lur', 'glad', 'stolt', 'kjapp', 'tapper', 'sprek']
@@ -287,6 +288,8 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
   const [runde, setRunde] = useState<Runde | null>(null)
   const [minutter, setMinutter] = useState('15')
   const [klanstorrelse, setKlanstorrelse] = useState('4')
+  // Null til læreren endrer noe: da gjelder temaene fra forrige runde, eller alle
+  const [temaer, setTemaer] = useState<string[] | null>(null)
   const [brukernavn, setBrukernavn] = useState('')
   const [passord, setPassord] = useState(lagPassord)
   const [feil, setFeil] = useState('')
@@ -299,7 +302,7 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
       supabase.from('players').select('id, username, clan_id, in_next_round').eq('room_id', rom).order('username'),
       supabase.from('player_credentials').select('user_id, password_plain'),
       supabase.from('clans').select('id, name').eq('room_id', rom).order('name'),
-      supabase.from('rounds').select('ends_at').eq('room_id', rom).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('rounds').select('ends_at, topics').eq('room_id', rom).order('started_at', { ascending: false }).limit(1).maybeSingle(),
     ])
     if (spillerSvar.error || passordSvar.error || klanSvar.error || rundeSvar.error) {
       setFeil('Kunne ikke hente spillerne.')
@@ -371,6 +374,14 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
   }
 
   const rundePagar = runde !== null && new Date(runde.ends_at) > new Date()
+  const alleTemaer = TEMAER.map((t) => t.id)
+  const valgteTemaer = temaer ?? (runde?.topics?.length ? runde.topics : alleTemaer)
+  const rundensTemaer = runde?.topics?.length ? TEMAER.filter((t) => runde.topics?.includes(t.id)) : TEMAER
+
+  function byttTema(id: string) {
+    setTemaer(valgteTemaer.includes(id) ? valgteTemaer.filter((t) => t !== id) : [...valgteTemaer, id])
+  }
+
   const deltakere = spillere?.filter((s) => s.med) ?? []
   const utenKlan = deltakere.filter((s) => !s.klan)
 
@@ -384,6 +395,8 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
           <div className="moc-admin-rad">
             <p className="moc-beskjed">
               Runden slutter klokka {klokkeslett(runde.ends_at)}.
+              <br />
+              Temaer: {rundensTemaer.map((t) => t.navn).join(', ')}.
             </p>
             <button
               type="button"
@@ -425,6 +438,34 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                 Uten klan: {utenKlan.map((s) => s.brukernavn).join(', ')}. De blir ikke med før de får en klan.
               </p>
             )}
+            <fieldset className="moc-admin-temaer">
+              <legend>Temaer i oppgavene</legend>
+              <div className="moc-admin-temarutenett">
+                {TEMAER.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="moc-admin-tema"
+                    aria-pressed={valgteTemaer.includes(t.id)}
+                    onClick={() => byttTema(t.id)}
+                  >
+                    <strong>{t.navn}</strong>
+                    <span>{t.sted}</span>
+                  </button>
+                ))}
+              </div>
+              {valgteTemaer.length === 0 ? (
+                <p className="moc-admin-varsel" role="status">
+                  Velg minst ett tema.
+                </p>
+              ) : (
+                valgteTemaer.length < alleTemaer.length && (
+                  <button type="button" className="moc-admin-alle" onClick={() => setTemaer(alleTemaer)}>
+                    Velg alle
+                  </button>
+                )
+              )}
+            </fieldset>
             <div className="moc-admin-rad moc-admin-start">
               <label>
                 Minutter
@@ -437,8 +478,14 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
               <button
                 type="button"
                 className="moc-knapp"
-                disabled={venter || lagrerValg > 0 || klaner.length === 0}
-                onClick={() => void utfor({ handling: 'start-runde', minutter: Number(minutter) })}
+                disabled={venter || lagrerValg > 0 || klaner.length === 0 || valgteTemaer.length === 0}
+                onClick={() =>
+                  void utfor({
+                    handling: 'start-runde',
+                    minutter: Number(minutter),
+                    temaer: alleTemaer.filter((t) => valgteTemaer.includes(t)),
+                  })
+                }
               >
                 Start runde
               </button>

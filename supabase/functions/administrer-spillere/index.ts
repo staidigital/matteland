@@ -2,6 +2,7 @@
 // Alt gjelder ett rom: en lærer styrer bare sitt eget, mens hovedadmin kan velge rom og dessuten opprette og slette lærere.
 // Publiseres med --no-verify-jwt, fordi innloggingen sjekkes her i koden.
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { TEMAER } from '../spill/oppgaver.ts'
 
 const EPOST_DOMENE = 'spillere.matteland.no'
 const GYLDIG_BRUKERNAVN = /^[a-z0-9_-]{2,30}$/
@@ -220,9 +221,19 @@ async function settMed(rom: string, id: unknown, med: unknown) {
   return svar(200, { ok: true })
 }
 
-async function startRunde(rom: string, minutter: unknown) {
+async function startRunde(rom: string, minutter: unknown, temaer: unknown) {
   if (typeof minutter !== 'number' || minutter < 1 || minutter > 180) return svar(400, { feil: 'Ugyldig rundelengde.' })
-  const { error } = await admin.rpc('moc_start_round', { p_room: rom, p_minutes: Math.round(minutter) })
+  // Uten temaer brukes alle, så eldre versjoner av adminsiden fortsatt virker
+  const valgte = temaer === undefined ? [...TEMAER] : temaer
+  if (!Array.isArray(valgte) || valgte.some((t) => !(TEMAER as readonly unknown[]).includes(t))) {
+    return svar(400, { feil: 'Ukjent tema.' })
+  }
+  if (valgte.length === 0) return svar(400, { feil: 'Velg minst ett tema.' })
+  const { error } = await admin.rpc('moc_start_round', {
+    p_room: rom,
+    p_minutes: Math.round(minutter),
+    p_topics: TEMAER.filter((t) => valgte.includes(t)),
+  })
   if (error) return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
   return svar(200, { ok: true })
 }
@@ -293,7 +304,7 @@ Deno.serve(async (req) => {
     case 'sett-med':
       return settMed(rom, innhold.id, innhold.med)
     case 'start-runde':
-      return startRunde(rom, innhold.minutter)
+      return startRunde(rom, innhold.minutter, innhold.temaer)
     case 'avslutt-runde':
       return avsluttRunde(rom)
     default:
