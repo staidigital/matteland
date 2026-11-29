@@ -12,7 +12,8 @@ const NIVAER = [
   { niva: 3, navn: 'Vanskelig', soldater: 60, gull: 30 },
 ]
 
-// Prisene bestemmes på serveren (spill-butikk.sql). Her står de bare for å kunne vises.
+// Prisene og skatten bestemmes på serveren (spill-butikk.sql og spill-poeng.sql). Her står de bare for å kunne vises.
+const SKATT_PER_OMRADE = 2
 const SOLDATPAKKE = { soldater: 10, pris: 30 }
 const PRIS = { nuke: 150, missil: 100 }
 
@@ -41,13 +42,23 @@ function klokke(sekunder: number) {
 }
 
 /** Klaner rangert etter antall områder, deretter forsvarere. */
-function rangering(tilstand: Tilstand) {
+/** Klanene sortert etter kontrollpoeng: 1 poeng per minutt for hvert område klanen har eid. */
+function rangering(tilstand: Tilstand, naa: number) {
+  const slutt = tilstand.runde ? Math.min(naa, Date.parse(tilstand.runde.ends_at)) : naa
   return tilstand.klaner
     .map((klan) => {
       const egne = Object.values(tilstand.omrader).filter((o) => o.clan_id === klan.id)
-      return { klan, omrader: egne.length, forsvarere: egne.reduce((sum, o) => sum + o.defenders, 0) }
+      const sekunderNaa = egne.reduce((sum, o) => sum + Math.max(0, slutt - Date.parse(o.owned_since)) / 1000, 0)
+      const sekunder = (tilstand.poeng[klan.id] ?? 0) + sekunderNaa
+      return {
+        klan,
+        sekunder,
+        poeng: Math.floor(sekunder / 60),
+        omrader: egne.length,
+        forsvarere: egne.reduce((sum, o) => sum + o.defenders, 0),
+      }
     })
-    .sort((a, b) => b.omrader - a.omrader || b.forsvarere - a.forsvarere)
+    .sort((a, b) => b.sekunder - a.sekunder || b.omrader - a.omrader || b.forsvarere - a.forsvarere)
 }
 
 type Props = {
@@ -155,7 +166,7 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
     else if (mal[aktivtSikte].has(id)) void brukVare(aktivtSikte, id)
   }
 
-  const liste = rangering(tilstand)
+  const liste = rangering(tilstand, naa)
   const lagmedlemmer = klan ? tilstand.spillere.filter((s) => s.clan_id === klan.id).map((s) => s.username) : []
 
   return (
@@ -188,7 +199,7 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
       {!aktiv && liste[0] && (
         <p className="moc-vinner">
           <span className="moc-prikk" style={{ background: liste[0].klan.color }} />
-          {liste[0].klan.name} vant med {liste[0].omrader} områder!
+          {liste[0].klan.name} vant med {liste[0].poeng} poeng!
         </p>
       )}
 
@@ -241,13 +252,16 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
 
           <section className="moc-panel">
             <h2>Stillingen</h2>
+            <p className="moc-stilling-regel">
+              Hvert område gir klanen 1 poeng og {SKATT_PER_OMRADE} gull i skatt hvert minutt. Flest poeng vinner.
+            </p>
             <ol className="moc-stilling">
-              {liste.map(({ klan: k, omrader, forsvarere }) => (
+              {liste.map(({ klan: k, poeng, omrader, forsvarere }) => (
                 <li key={k.id}>
                   <span className="moc-prikk" style={{ background: k.color }} />
                   <span className="moc-stilling-navn">{k.name}</span>
                   <span>
-                    <strong>{omrader}</strong> områder · {forsvarere} forsvarere
+                    <strong>{poeng}</strong> poeng · {omrader} områder · {forsvarere} forsvarere
                   </span>
                   <span className="moc-stilling-lag">
                     {tilstand.spillere.filter((s) => s.clan_id === k.id).map((s) => s.username).join(', ')}

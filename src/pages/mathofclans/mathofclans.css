@@ -470,6 +470,12 @@
   font-size: 0.92rem;
 }
 
+.moc-stilling-regel {
+  margin: -6px 0 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .moc-stilling-navn {
   flex: 1;
   font-weight: 600;
