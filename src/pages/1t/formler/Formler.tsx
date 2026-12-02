@@ -124,6 +124,17 @@ const VEKSTFAKTOR: Rad[] = [
   { navn: 'Potensfunksjon', formel: <><Fx /> = <A /> · <X /><sup><B /></sup></> },
 ];
 
+const D = () => <V c="d" />;
+
+const RASJONALE: Rad[] = [
+  {
+    navn: 'Rasjonal funksjon',
+    formel: <><Fx /> = <Frac n={<><A /><X /> + <B /></>} d={<><C /><X /> + <D /></>} /></>,
+  },
+  { navn: 'Vertikal asymptote', formel: <><X /> = −<Frac n={<D />} d={<C />} /></> },
+  { navn: 'Horisontal asymptote', formel: <><Y /> = <Frac n={<A />} d={<C />} /></> },
+];
+
 const GEOMETRI: Rad[] = [
   { navn: 'Areal av trekant', formel: <><V c="T" /> = <Frac n={<><V c="g" /> · <V c="h" /></>} d="2" /></> },
   { navn: 'Omkrets av sirkel', formel: <><V c="O" /> = 2π<V c="r" /></> },
@@ -219,6 +230,13 @@ export default function Formler() {
           </Blokk>
           <Blokk tittel="Eksponential- og potensfunksjoner">
             <Rader rader={VEKSTFAKTOR} />
+          </Blokk>
+          <Blokk tittel="Rasjonale funksjoner">
+            <Rader rader={RASJONALE} />
+            <p className="merk">
+              Den vertikale asymptoten er der nevneren er null. Den horisontale finner du fra leddene med <X />, fordi{' '}
+              <B /> og <D /> betyr lite når <X /> er stor.
+            </p>
           </Blokk>
           <Blokk tittel="Geometri">
             <Rader rader={GEOMETRI} />
