@@ -20,6 +20,7 @@ import { LYSBILDER as eksponentialfunksjoner } from './eksponentialfunksjoner/ly
 import { LYSBILDER as potensRot } from './potensrot/lysbildeliste'
 import { LYSBILDER as rasjonale } from './rasjonale/lysbildeliste'
 import { LYSBILDER as regresjon } from './regresjon/lysbildeliste'
+import { LYSBILDER as polynomdivisjon } from './polynomdivisjon/lysbildeliste'
 import { LYSBILDER as regningOgPrint } from './programmering/regning/lysbildeliste'
 import { LYSBILDER as variabler } from './programmering/variabler/lysbildeliste'
 import { LYSBILDER as ifSetninger } from './programmering/ifsetninger/lysbildeliste'
@@ -165,6 +166,17 @@ const inndelinger = [
         tittel: 'Modellering og regresjon',
         tekst: 'Fra målinger til funksjon. Spredningsdiagram, regresjon i GeoGebra og valg av modell.',
         antall: regresjon.length,
+      },
+    ],
+  },
+  {
+    tittel: 'Algebra',
+    temaer: [
+      {
+        path: 'polynomdivisjon',
+        tittel: 'Polynomdivisjon',
+        tekst: 'Del polynomer slik vi deler tall for hånd. Med nullpunktsetningen ser vi om divisjonen går opp uten å regne den.',
+        antall: polynomdivisjon.length,
       },
     ],
   },
