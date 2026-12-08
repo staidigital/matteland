@@ -1,0 +1,37 @@
+/* Oppstilling av polynomdivisjon: ett kolonnepar (fortegn, ledd) per grad, så ledd med samme grad står under hverandre. */
+.presentasjon .langdiv {
+  display: inline-grid;
+  font-family: var(--f-math);
+  font-size: 1.5em;
+  line-height: 1.45;
+  row-gap: 3px;
+  padding: 2px 0.9em 2px 1.3em;
+  align-items: baseline;
+}
+.presentasjon .langdiv .ld-op { padding: 0 0.28em; text-align: center; }
+.presentasjon .langdiv .ld-op.tegn { text-align: right; padding-right: 0; }
+.presentasjon .langdiv .ld { text-align: left; white-space: nowrap; }
+.presentasjon .langdiv .innhold { position: relative; display: inline-block; }
+.presentasjon .langdiv .strek { border-bottom: 1.5px solid currentColor; }
+.presentasjon .langdiv .apne { position: absolute; right: 100%; padding-right: 0.08em; white-space: nowrap; }
+.presentasjon .langdiv .lukk { position: absolute; left: 100%; white-space: nowrap; }
+.presentasjon .langdiv.bred { font-size: 1.3em; }
+.presentasjon .langdiv .hale { padding-left: 0.35em; white-space: nowrap; }
+.presentasjon .langdiv .ny { color: var(--pen); }
+.presentasjon .langdiv .rest { color: var(--pen); font-weight: 600; }
+.presentasjon .divwrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 10px; }
+.presentasjon .divwrap.plain { background: transparent; border: 0; padding: 0; }
+.presentasjon .forklaring { min-height: 9.5em; }
+.presentasjon .syklus { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.presentasjon .syklus > div { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.presentasjon .syklus .verb { font-family: var(--f-display); font-size: 1.5em; font-weight: 700; color: var(--pen); display: block; }
+@media (max-width: 760px) { .presentasjon .syklus { grid-template-columns: 1fr; } }
+/* Inne i en .math-blokk (løsningen i Øv selv) arver oppstillingen allerede større skrift */
+.presentasjon .math .langdiv, .presentasjon .math .langdiv.bred { font-size: 0.8em; }
+/* Smale svarfelter når kvotient og rest skal skrives inn */
+.presentasjon .field input[aria-label^='Kvotient:'], .presentasjon .field input[aria-label='Resten'] { width: 3.8em; }
+/* Kolonner for divisjonslysbildene: bred oppstilling til venstre, stables på smale skjermer */
+.presentasjon .cols.divcols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+.presentasjon .cols.divcols.ferdig { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.presentasjon .cols.divcols.faktor { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+@media (max-width: 820px) { .presentasjon .cols.divcols, .presentasjon .cols.divcols.ferdig, .presentasjon .cols.divcols.faktor { grid-template-columns: 1fr; } }
