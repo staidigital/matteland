@@ -21,6 +21,7 @@ import { LYSBILDER as potensRot } from './potensrot/lysbildeliste'
 import { LYSBILDER as rasjonale } from './rasjonale/lysbildeliste'
 import { LYSBILDER as regresjon } from './regresjon/lysbildeliste'
 import { LYSBILDER as polynomdivisjon } from './polynomdivisjon/lysbildeliste'
+import { LYSBILDER as polynomAnvendelse } from './polynomanvendelse/lysbildeliste'
 import { LYSBILDER as regningOgPrint } from './programmering/regning/lysbildeliste'
 import { LYSBILDER as variabler } from './programmering/variabler/lysbildeliste'
 import { LYSBILDER as ifSetninger } from './programmering/ifsetninger/lysbildeliste'
@@ -177,6 +178,12 @@ const inndelinger = [
         tittel: 'Polynomdivisjon',
         tekst: 'Del polynomer slik vi deler tall for hånd. Med nullpunktsetningen ser vi om divisjonen går opp uten å regne den.',
         antall: polynomdivisjon.length,
+      },
+      {
+        path: 'anvendelse-av-polynomdivisjon',
+        tittel: 'Anvendelse av polynomdivisjon',
+        tekst: 'Løs likninger av tredje grad og forkort rasjonale uttrykk ved å finne en faktor og dividere den ut.',
+        antall: polynomAnvendelse.length,
       },
     ],
   },
