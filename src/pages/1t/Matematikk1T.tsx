@@ -22,6 +22,7 @@ import { LYSBILDER as rasjonale } from './rasjonale/lysbildeliste'
 import { LYSBILDER as regresjon } from './regresjon/lysbildeliste'
 import { LYSBILDER as polynomdivisjon } from './polynomdivisjon/lysbildeliste'
 import { LYSBILDER as polynomAnvendelse } from './polynomanvendelse/lysbildeliste'
+import { LYSBILDER as likningssystemer } from './likningssystemer/lysbildeliste'
 import { LYSBILDER as regningOgPrint } from './programmering/regning/lysbildeliste'
 import { LYSBILDER as variabler } from './programmering/variabler/lysbildeliste'
 import { LYSBILDER as ifSetninger } from './programmering/ifsetninger/lysbildeliste'
@@ -184,6 +185,12 @@ const inndelinger = [
         tittel: 'Anvendelse av polynomdivisjon',
         tekst: 'Løs likninger av tredje grad og forkort rasjonale uttrykk ved å finne en faktor og dividere den ut.',
         antall: polynomAnvendelse.length,
+      },
+      {
+        path: 'likningssystemer',
+        tittel: 'Likningssystemer',
+        tekst: 'To likninger med to ukjente. Grafisk løsning, innsetting og addisjon, og når det blir ingen eller uendelig mange løsninger.',
+        antall: likningssystemer.length,
       },
     ],
   },
