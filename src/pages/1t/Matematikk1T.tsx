@@ -23,6 +23,7 @@ import { LYSBILDER as regresjon } from './regresjon/lysbildeliste'
 import { LYSBILDER as polynomdivisjon } from './polynomdivisjon/lysbildeliste'
 import { LYSBILDER as polynomAnvendelse } from './polynomanvendelse/lysbildeliste'
 import { LYSBILDER as likningssystemer } from './likningssystemer/lysbildeliste'
+import { LYSBILDER as ulikheter } from './ulikheter/lysbildeliste'
 import { LYSBILDER as regningOgPrint } from './programmering/regning/lysbildeliste'
 import { LYSBILDER as variabler } from './programmering/variabler/lysbildeliste'
 import { LYSBILDER as ifSetninger } from './programmering/ifsetninger/lysbildeliste'
@@ -191,6 +192,12 @@ const inndelinger = [
         tittel: 'Likningssystemer',
         tekst: 'To likninger med to ukjente. Grafisk løsning, innsetting og addisjon, og når det blir ingen eller uendelig mange løsninger.',
         antall: likningssystemer.length,
+      },
+      {
+        path: 'ulikheter',
+        tittel: 'Ulikheter',
+        tekst: 'Løs ulikheter av første grad, og ulikheter av høyere grad og brøkulikheter med fortegnslinjer.',
+        antall: ulikheter.length,
       },
     ],
   },
