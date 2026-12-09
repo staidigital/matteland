@@ -1,0 +1,31 @@
+/* Likningssystem med klammer: [ venstre = høyre ] */
+.presentasjon .sys {
+  display: inline-grid;
+  grid-template-columns: auto auto auto;
+  column-gap: 0.3em;
+  row-gap: 0.1em;
+  padding: 0.05em 0.55em;
+  position: relative;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: max-content;
+  max-width: 100%;
+  align-self: flex-start;
+}
+.presentasjon .sys::before,
+.presentasjon .sys::after { content: ''; position: absolute; top: 0; bottom: 0; width: 0.32em; border: 1.5px solid currentColor; }
+.presentasjon .sys::before { left: 0; border-right: none; }
+.presentasjon .sys::after { right: 0; border-left: none; }
+.presentasjon .sys .v { text-align: right; }
+.presentasjon .sys .h { text-align: left; }
+.presentasjon .sys .navn { font-family: var(--f-body); font-size: 0.6em; color: var(--muted); align-self: center; }
+
+/* Likninger lagt sammen under hverandre */
+.presentasjon .addtab { width: max-content; align-self: flex-start; display: inline-grid; grid-template-columns: auto auto auto auto; column-gap: 0; font-family: var(--f-math); font-size: 1.3em; line-height: 1.5; }
+.presentasjon .addtab > span { white-space: nowrap; padding: 0 0.12em; }
+.presentasjon .addtab .xl { text-align: right; }
+.presentasjon .addtab .yl { text-align: left; }
+.presentasjon .addtab .strek { border-top: 1.5px solid currentColor; }
+/* I overskrifter arver systemet allerede stor skrift */
+.presentasjon h2 .sys.math { font-size: 0.62em; font-weight: 500; letter-spacing: 0; }
+.presentasjon .math .addtab { font-size: 1em; }
