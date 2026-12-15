@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Kart, { OMRADER } from './Kart.tsx'
 import Matte from './Matte.tsx'
+import Utmerkelser from './Utmerkelser.tsx'
 import { TEMAER } from './temaer.ts'
 import type { Effekt, Klan, Spillerstatus, Tilstand } from './useRunde.ts'
 
@@ -201,6 +202,10 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
           <span className="moc-prikk" style={{ background: liste[0].klan.color }} />
           {liste[0].klan.name} vant med {liste[0].poeng} poeng!
         </p>
+      )}
+
+      {!aktiv && tilstand.runde && (
+        <Utmerkelser rundeId={tilstand.runde.id} klaner={tilstand.klaner} spillere={tilstand.spillere} spillerId={spillerId} />
       )}
 
       <div className="moc-spillflate">
