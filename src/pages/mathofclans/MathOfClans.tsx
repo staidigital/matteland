@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { FunctionsHttpError, type Session } from '@supabase/supabase-js'
 import Spillskjerm, { type Handling } from './Spillskjerm.tsx'
@@ -23,18 +23,25 @@ export default function MathOfClans() {
   )
 }
 
-function Innlogget({ sesjon }: { sesjon: Session }) {
-  const { tilstand, lastet, feil, settStatus, effekter, fjernEffekt, oppdaterForsvar } = useRunde(sesjon.user.id)
-
-  const handling: Handling = useCallback(async (innhold) => {
-    const { data, error } = await supabase.functions.invoke('spill', { body: innhold })
+/** Kaller en Edge Function og gir enten svaret eller feilmeldingen fra serveren. */
+function lagHandling(funksjon: 'spill' | 'administrer-spillere'): Handling {
+  return async (innhold) => {
+    const { data, error } = await supabase.functions.invoke(funksjon, { body: innhold })
     if (!error) return { data }
     if (error instanceof FunctionsHttpError) {
       const svar = await error.context.json().catch(() => null)
       if (svar?.feil) return { feil: svar.feil as string }
     }
     return { feil: 'Fikk ikke kontakt med serveren.' }
-  }, [])
+  }
+}
+
+// Spillerne bruker «spill». Læreren observerer og kan gripe inn i runden med «administrer-spillere».
+const handling = lagHandling('spill')
+const administrer = lagHandling('administrer-spillere')
+
+function Innlogget({ sesjon }: { sesjon: Session }) {
+  const { tilstand, lastet, feil, settStatus, effekter, fjernEffekt, oppdaterForsvar } = useRunde(sesjon.user.id)
 
   return (
     <section className="moc-spillside">
@@ -69,6 +76,7 @@ function Innlogget({ sesjon }: { sesjon: Session }) {
           effekter={effekter}
           fjernEffekt={fjernEffekt}
           oppdaterForsvar={oppdaterForsvar}
+          administrer={kanAdministrere(sesjon) ? administrer : undefined}
         />
       )}
     </section>

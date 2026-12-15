@@ -24,16 +24,22 @@ type Props = {
   mal: Set<string> | null
   effekter: Effekt[]
   onEffektFerdig: (id: string) => void
+  /** Klanene som er rammet av en storm akkurat nå. Områdene deres får en sky. */
+  stormKlaner?: Set<string>
+}
+
+/** Fjerner animasjonen fra lista når den har spilt ferdig. */
+function useFerdig(id: string, onFerdig: (id: string) => void) {
+  useEffect(() => {
+    const tidtaker = setTimeout(() => onFerdig(id), 2400)
+    return () => clearTimeout(tidtaker)
+  }, [id, onFerdig])
 }
 
 /** En nuke som faller ned over et område, og enten treffer eller blir skutt ned på veien. */
 function NukeEffekt({ effekt, onFerdig }: { effekt: Effekt; onFerdig: (id: string) => void }) {
   const omrade = OMRADER.find((o) => o.id === effekt.region_id)
-
-  useEffect(() => {
-    const tidtaker = setTimeout(() => onFerdig(effekt.id), 2400)
-    return () => clearTimeout(tidtaker)
-  }, [effekt.id, onFerdig])
+  useFerdig(effekt.id, onFerdig)
 
   if (!omrade) return null
   const avskutt = effekt.effect === 'nuke_intercepted'
@@ -76,7 +82,101 @@ function NukeEffekt({ effekt, onFerdig }: { effekt: Effekt; onFerdig: (id: strin
   )
 }
 
-export default function Kart({ omrader, klaner, valgt, angripbare, onVelg, missilforsvar, mal, effekter, onEffektFerdig }: Props) {
+/** Området rister, og en sprekk åpner seg. */
+function JordskjelvEffekt({ effekt, onFerdig }: { effekt: Effekt; onFerdig: (id: string) => void }) {
+  const omrade = OMRADER.find((o) => o.id === effekt.region_id)
+  useFerdig(effekt.id, onFerdig)
+
+  if (!omrade) return null
+  return (
+    <g className="moc-skjelv">
+      <path className="moc-skjelv-flate" d={omrade.sti} />
+      <g transform={`translate(${omrade.x} ${omrade.y})`}>
+        <path className="moc-sprekk" d="M-46 -4 L-30 4 L-34 14 L-14 10 L-4 24 L8 8 L24 16 L30 2 L48 8" pathLength={1} />
+        <text className="moc-nuke-tekst" textAnchor="middle" y={-30}>Jordskjelv!</text>
+        <text className="moc-nuke-tekst moc-nuke-nabo" textAnchor="middle" y={48}>−50 %</text>
+      </g>
+    </g>
+  )
+}
+
+/** Områdene til klanen som effekten gjelder. */
+function klanensOmrader(omrader: Record<string, Omradestatus>, klan: string | null) {
+  return OMRADER.filter((o) => klan !== null && omrader[o.id]?.clan_id === klan)
+}
+
+const SKY = 'M-22 8 a10 10 0 0 1 2-20 a14 14 0 0 1 26-4 a11 11 0 0 1 16 14 a8 8 0 0 1 -2 10 Z'
+
+/** Mørke skyer med regn og lyn over alle områdene til klanen. */
+function StormEffekt({ effekt, omrader, onFerdig }: { effekt: Effekt; omrader: Record<string, Omradestatus>; onFerdig: (id: string) => void }) {
+  useFerdig(effekt.id, onFerdig)
+  return (
+    <g className="moc-storm">
+      {klanensOmrader(omrader, effekt.clan_id).map((omrade, i) => (
+        <g key={omrade.id} transform={`translate(${omrade.x} ${omrade.y - 6})`}>
+          <g className="moc-regn">
+            {[-14, -4, 6, 16].map((x) => (
+              <line key={x} x1={x} y1={10} x2={x - 6} y2={26} />
+            ))}
+          </g>
+          <path className="moc-lyn" d="M2 6 L-6 22 L1 22 L-4 36 L10 16 L3 16 L8 6 Z" />
+          <path className="moc-sky" d={SKY} transform="scale(1.5)" />
+          {i === 0 && (
+            <text className="moc-nuke-tekst" textAnchor="middle" y={-34}>Storm!</text>
+          )}
+        </g>
+      ))}
+    </g>
+  )
+}
+
+/** En kasse i fallskjerm lander i hvert område til klanen. */
+function ForsyningEffekt({ effekt, omrader, onFerdig }: { effekt: Effekt; omrader: Record<string, Omradestatus>; onFerdig: (id: string) => void }) {
+  useFerdig(effekt.id, onFerdig)
+  return (
+    <g className="moc-forsyning">
+      {klanensOmrader(omrader, effekt.clan_id).map((omrade, i) => (
+        <g key={omrade.id} transform={`translate(${omrade.x} ${omrade.y})`}>
+          <g className="moc-fallskjerm" style={{ '--start': `${-omrade.y - 40}px` } as CSSProperties}>
+            <path className="moc-skjerm" d="M-22 -34 a22 18 0 0 1 44 0 Z" />
+            <path className="moc-snorer" d="M-22 -34 L-8 -12 M22 -34 L8 -12 M0 -34 L0 -12" />
+            <rect className="moc-kasse" x={-10} y={-12} width={20} height={16} rx={2} />
+          </g>
+          {i === 0 && (
+            <text className="moc-nuke-tekst" textAnchor="middle" y={-48}>Forsyninger!</text>
+          )}
+        </g>
+      ))}
+    </g>
+  )
+}
+
+function Karteffekt({ effekt, omrader, onFerdig }: { effekt: Effekt; omrader: Record<string, Omradestatus>; onFerdig: (id: string) => void }) {
+  switch (effekt.effect) {
+    case 'nuke_hit':
+    case 'nuke_intercepted':
+      return <NukeEffekt effekt={effekt} onFerdig={onFerdig} />
+    case 'jordskjelv':
+      return <JordskjelvEffekt effekt={effekt} onFerdig={onFerdig} />
+    case 'storm':
+      return <StormEffekt effekt={effekt} omrader={omrader} onFerdig={onFerdig} />
+    case 'forsyninger':
+      return <ForsyningEffekt effekt={effekt} omrader={omrader} onFerdig={onFerdig} />
+  }
+}
+
+export default function Kart({
+  omrader,
+  klaner,
+  valgt,
+  angripbare,
+  onVelg,
+  missilforsvar,
+  mal,
+  effekter,
+  onEffektFerdig,
+  stormKlaner,
+}: Props) {
   const farge = new Map(klaner.map((k) => [k.id, k.color]))
 
   return (
@@ -90,9 +190,10 @@ export default function Kart({ omrader, klaner, valgt, angripbare, onVelg, missi
         if (angripbare.has(omrade.id)) klasser.push('moc-angripbar')
         if (mal) klasser.push(mal.has(omrade.id) ? 'moc-mal' : 'moc-ikke-mal')
         const harForsvar = missilforsvar.includes(omrade.id)
+        const iStorm = !!status?.clan_id && !!stormKlaner?.has(status.clan_id)
         const beskrivelse = omrade.stengt
           ? `${omrade.navn}, stengt`
-          : `${omrade.navn}, ${status?.defenders ?? omrade.forsvarere} forsvarere${harForsvar ? ', missilforsvar' : ''}`
+          : `${omrade.navn}, ${status?.defenders ?? omrade.forsvarere} forsvarere${harForsvar ? ', missilforsvar' : ''}${iStorm ? ', storm' : ''}`
         return (
           <g
             key={omrade.id}
@@ -132,13 +233,16 @@ export default function Kart({ omrader, klaner, valgt, angripbare, onVelg, missi
                 d="M0 -11 L9 -7 V1 C9 6 5 10 0 12 C-5 10 -9 6 -9 1 V-7 Z"
               />
             )}
+            {iStorm && (
+              <path className="moc-stormsky" transform={`translate(${omrade.x - 38} ${omrade.y + 20}) scale(0.5)`} d={SKY} />
+            )}
           </g>
         )
       })}
       {/* Tegnes til slutt, så nabo-områdene ikke dekker kanten på det valgte området */}
       {valgt && <path className="moc-valgt-kant" d={OMRADER.find((o) => o.id === valgt)?.sti} />}
       {effekter.map((effekt) => (
-        <NukeEffekt key={effekt.id} effekt={effekt} onFerdig={onEffektFerdig} />
+        <Karteffekt key={effekt.id} effekt={effekt} omrader={omrader} onFerdig={onEffektFerdig} />
       ))}
     </svg>
   )
