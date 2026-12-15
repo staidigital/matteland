@@ -1,0 +1,35 @@
+# Lukker issuen når en feature-branch merges inn i dev. «Closes #15» virker bare mot main (standardbranchen),
+# så uten denne blir issuen stående åpen når pull requesten merges med knappen i stedet for av en agent.
+name: Lukk issue
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  lukk-issue:
+    if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'feature/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lukk issuen fra branchnavnet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KILDE: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          ISSUE=$(printf '%s' "$KILDE" | sed -nE 's#^feature/([0-9]+)-.*#\1#p')
+          if [ -z "$ISSUE" ]; then
+            echo "Fant ikke issuenummer i $KILDE, hopper over."
+            exit 0
+          fi
+          STATUS=$(gh issue view "$ISSUE" --json state --jq .state 2>/dev/null || true)
+          if [ "$STATUS" != "OPEN" ]; then
+            echo "Issue #$ISSUE er ikke åpen (${STATUS:-finnes ikke}), hopper over."
+            exit 0
+          fi
+          gh issue close "$ISSUE" --reason completed --comment "Lukket automatisk: #$PR er merget inn i \`dev\`."

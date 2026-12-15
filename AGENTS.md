@@ -37,12 +37,16 @@ feature/14-sabotasje ───────────────┘
 - **Ikke opprett pull requester automatisk.** Brukeren vil se gjennom koden selv før det lages en pull request. Etter
   push spør agenten om den skal åpne en pull request mot `dev`, og oppretter den bare når brukeren ber om det.
 - Agenter merger ikke pull requester uten at brukeren ber om det.
-- **Sett issuen til ferdig når pull requesten er merget inn i `dev`.** Nøkkelord som `Closes #15` lukker bare issuen
-  når pull requesten går mot `main`, så agenten lukker issuen selv (som fullført) så snart pull requesten er merget inn
-  i `dev`, og setter status til «Done» hvis issuen ligger i et prosjektbrett.
-- **Slett feature-branchen når pull requesten er merget inn i `dev`.** Agenten sletter den både på GitHub
-  (`git push origin --delete feature/15-velg-tema`) og lokalt (`git branch -d feature/15-velg-tema`), uten å vente på at
-  brukeren ber om det.
+- **GitHub rydder opp på remote når pull requesten merges inn i `dev`,** uansett om det er agenten eller brukeren (f.eks.
+  med knappen i T3 Code) som merger:
+  - Workflowen `.github/workflows/lukk-issue.yml` lukker issuen (som fullført), med issuenummeret fra branchnavnet.
+    Nøkkelord som `Closes #15` virker bare mot `main`, så de holder ikke alene.
+  - Innstillingen «Automatically delete head branches» sletter feature-branchen på GitHub.
+  - Ligger issuen i et prosjektbrett, flytter brettets innebygde workflow «Item closed» den til «Done».
+- **Agenten rydder lokale brancher.** GitHub kan ikke slette lokale brancher, så agenten gjør det når den ser at en
+  pull request er merget, og ellers før den lager neste feature-branch: `git fetch --prune`, og så `git branch -d` på
+  lokale brancher der remote-branchen er borte (`[gone]` i `git branch -vv`). Hvis workflowen eller innstillingen av en
+  eller annen grunn ikke har gjort jobben, lukker agenten issuen og sletter remote-branchen selv.
 
 ### Slik håndheves det på GitHub
 
@@ -52,6 +56,9 @@ feature/14-sabotasje ───────────────┘
 - **Regelsett `dev`:** blokkerer sletting og force-push.
 - **Workflow `.github/workflows/branch-regler.yml`:** sjekker hver pull request. Mot `main` må kilden være `dev`, og
   mot `dev` må kilden være en feature-branch (`feature/<issue>-…`).
+- **Workflow `.github/workflows/lukk-issue.yml`:** lukker issuen når en feature-branch merges inn i `dev`.
+- **Innstillingen «Automatically delete head branches»:** sletter feature-branchen på GitHub etter merge. `dev` og
+  `main` blir ikke slettet, fordi regelsettene blokkerer sletting.
 
 Kommer det flere checks senere, f.eks. bygg eller lint i GitHub Actions, skal de også legges inn som påkrevde i
 regelsettet for `main`.
