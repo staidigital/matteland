@@ -52,6 +52,12 @@ create table public.player_stats (
   -- Poeng for riktige svar, vektet etter nivået på oppgaven: 1, 2 eller 3 per riktige svar
   points integer not null default 0,
   cooldown_until timestamptz,
+  -- Tellere til utmerkelsene når runden er over: områder spilleren har erobret med et angrep
+  regions_captured integer not null default 0,
+  -- Nukes som traff. Nukes som ble skutt ned av missilforsvar, teller ikke.
+  nukes_hit integer not null default 0,
+  -- Soldater spilleren har flyttet inn i klanens egne områder
+  soldiers_fortified integer not null default 0,
   primary key (round_id, player_id)
 );
 
@@ -351,6 +357,9 @@ begin
   if v_captured then
     update public.round_regions set clan_id = v_clan, defenders = p_soldiers - v_strength
       where round_id = v_round and region_id = p_region;
+    update public.player_stats set regions_captured = regions_captured + 1
+      where round_id = v_round and player_id = p_player
+      returning * into v_stats;
     insert into public.round_events (round_id, message)
       values (v_round, v_clan_name || ' erobret ' || v_region.name || ' (' || v_username || ')');
   else
@@ -385,7 +394,8 @@ begin
     raise exception 'Du må sende minst én soldat.' using errcode = 'P0001';
   end if;
 
-  update public.player_stats set soldiers = soldiers - p_soldiers
+  update public.player_stats
+    set soldiers = soldiers - p_soldiers, soldiers_fortified = soldiers_fortified + p_soldiers
     where round_id = v_round and player_id = p_player and soldiers >= p_soldiers
     returning * into v_stats;
   if not found then
@@ -553,6 +563,9 @@ begin
     -- Gjelder alle naboene, også dem klanen som sendte nuken selv eier
     update public.round_regions set defenders = floor(defenders * 0.5)::integer
       where round_id = v_round and region_id = any (v_neighbors);
+    update public.player_stats set nukes_hit = nukes_hit + 1
+      where round_id = v_round and player_id = p_player
+      returning * into v_stats;
     insert into public.round_events (round_id, message, effect, region_id)
       values (v_round, v_clan_name || ' nuket ' || v_region_name || ' (' || v_username || '). Naboene mistet halvparten av troppene.', 'nuke_hit', p_region);
   end if;
