@@ -31,8 +31,11 @@ feature/14-sabotasje ───────────────┘
 
 ### Pull requester og issues for agenter
 
-- **Ikke opprett pull requester automatisk.** Brukeren vil se gjennom koden selv før det lages en pull request. Når en
-  endring er ferdig, foreslår agenten å åpne en pull request, men oppretter den bare når brukeren ber om det.
+- **Commit og push selv.** Når en endring er ferdig, committer agenten den på feature-branchen med en beskrivende
+  commit-melding som henviser til issuen (`Refs #15`), og pusher branchen til GitHub, uten å vente på at brukeren ber
+  om det. Filer som ikke hører til endringen (f.eks. lokale endringer i `package-lock.json`) blir ikke med.
+- **Ikke opprett pull requester automatisk.** Brukeren vil se gjennom koden selv før det lages en pull request. Etter
+  push spør agenten om den skal åpne en pull request mot `dev`, og oppretter den bare når brukeren ber om det.
 - Agenter merger ikke pull requester uten at brukeren ber om det.
 - **Sett issuen til ferdig når pull requesten er merget inn i `dev`.** Nøkkelord som `Closes #15` lukker bare issuen
   når pull requesten går mot `main`, så agenten lukker issuen selv (som fullført) så snart pull requesten er merget inn
