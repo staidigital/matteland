@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Kart, { OMRADER } from './Kart.tsx'
+import { bonusforklaring, formaterFaktor, klanfaktorer, klanstorrelse } from './klanbonus.ts'
 import Matte from './Matte.tsx'
 import Utmerkelser from './Utmerkelser.tsx'
 import { TEMAER } from './temaer.ts'
@@ -169,6 +170,9 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
 
   const liste = rangering(tilstand, naa)
   const lagmedlemmer = klan ? tilstand.spillere.filter((s) => s.clan_id === klan.id).map((s) => s.username) : []
+  // Antallet ble låst da runden startet. Er det tomt (runder fra før kompensasjonen), vises ingenting.
+  const faktorer = klanfaktorer(tilstand.klanstorrelser)
+  const minFaktor = klanId ? (faktorer[klanId] ?? 1) : 1
 
   return (
     <div className="moc-spill">
@@ -180,7 +184,14 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
           <div className="moc-min-klan">
             <span className="moc-prikk" style={{ background: klan.color }} />
             <div>
-              <strong>{klan.name}</strong>
+              <strong>
+                {klan.name}
+                {minFaktor > 1 && (
+                  <span className="moc-klanbonus" title={bonusforklaring(minFaktor)}>
+                    {formaterFaktor(minFaktor)}
+                  </span>
+                )}
+              </strong>
               <small>{lagmedlemmer.join(', ')}</small>
             </div>
           </div>
@@ -269,6 +280,7 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
                     <strong>{poeng}</strong> poeng · {omrader} områder · {forsvarere} forsvarere
                   </span>
                   <span className="moc-stilling-lag">
+                    {tilstand.klanstorrelser[k.id] !== undefined && `${klanstorrelse(tilstand.klanstorrelser[k.id], faktorer[k.id])}: `}
                     {tilstand.spillere.filter((s) => s.clan_id === k.id).map((s) => s.username).join(', ')}
                   </span>
                 </li>
@@ -521,6 +533,12 @@ function OppgaveTema({ tema, bonus }: { tema: string; bonus: boolean }) {
   )
 }
 
+/** « (områdebonus og klanbonus ×1,33)», eller tomt uten bonus. */
+function bonustekst(omradebonus: boolean, klanfaktor: number) {
+  const deler = [omradebonus && 'områdebonus', klanfaktor > 1 && `klanbonus ${formaterFaktor(klanfaktor)}`].filter(Boolean)
+  return deler.length ? ` (${deler.join(' og ')})` : ''
+}
+
 type AktivOppgave = { id: string; tema: string; sporsmal: string; valg: string[] | null; hint: string | null; felt: number | null }
 type Tilbakemelding = { riktig: boolean; tekst: string }
 
@@ -584,7 +602,7 @@ function Oppgavepanel({
     if (data.riktig) {
       setTilbakemelding({
         riktig: true,
-        tekst: `Riktig! +${data.soldater} soldater og +${data.gull} gull${data.bonus ? ' (områdebonus)' : ''}.`,
+        tekst: `Riktig! +${data.soldater} soldater og +${data.gull} gull${bonustekst(data.bonus === true, Number(data.klanbonus) || 1)}.`,
       })
       await hentOppgave()
     } else {

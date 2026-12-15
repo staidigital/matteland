@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { FunctionsHttpError } from '@supabase/supabase-js'
+import { klanfaktorer, klanstorrelse, tellSpillere } from './klanbonus.ts'
 import { erHovedadmin, kanAdministrere, supabase, useSesjon } from './supabase.ts'
 import { TEMAER } from './temaer.ts'
 import './mathofclans.css'
@@ -12,7 +13,9 @@ type Mappe = { id: string; navn: string }
 type Mappegruppe = { id: string; navn: string; spillere: Spiller[]; ekte: boolean }
 /** Vektede poeng per minutt i de siste rundene. `anslatt` betyr at spilleren ikke har historikk og har fått medianen. */
 type Styrke = { styrke: number; runder: number; anslatt: boolean }
-type Runde = { ends_at: string; topics: string[] | null }
+type Runde = { id: string; ends_at: string; topics: string[] | null }
+/** En rad i klanoversikten. `justert` er samlet styrke ganget med bonusen, eller null uten styrketall. */
+type Klanrad = Klan & { antall: number; faktor: number; justert: number | null }
 type Rom = { id: string; navn: string; eier: string }
 
 const ADJEKTIV = ['rask', 'modig', 'klok', 'sterk', 'stille', 'vill', 'lur', 'glad', 'stolt', 'kjapp', 'tapper', 'sprek']
@@ -311,6 +314,8 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
   const [klanstorrelse, setKlanstorrelse] = useState('4')
   const [fordeling, setFordeling] = useState<'balansert' | 'tilfeldig'>('balansert')
   const [styrker, setStyrker] = useState<Map<string, Styrke>>(new Map())
+  // Antall spillere per klan da runden startet (round_clans). Tomt mellom rundene og for runder fra før bonusen.
+  const [rundeKlaner, setRundeKlaner] = useState<Record<string, number>>({})
   // Null til læreren endrer noe: da gjelder temaene fra forrige runde, eller alle
   const [temaer, setTemaer] = useState<string[] | null>(null)
   const [brukernavn, setBrukernavn] = useState('')
@@ -336,7 +341,7 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
       supabase.from('players').select('id, username, clan_id, in_next_round, folder_id').eq('room_id', rom).order('username'),
       supabase.from('player_credentials').select('user_id, password_plain'),
       supabase.from('clans').select('id, name, color').eq('room_id', rom).order('name'),
-      supabase.from('rounds').select('ends_at, topics').eq('room_id', rom).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('rounds').select('id, ends_at, topics').eq('room_id', rom).order('started_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.rpc('moc_room_strengths', { p_room: rom }),
       supabase.from('folders').select('id, name').eq('room_id', rom),
     ])
@@ -360,6 +365,10 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
     )
     setKlaner(klanSvar.data)
     setRunde(rundeSvar.data)
+    const storrelseSvar = rundeSvar.data
+      ? await supabase.from('round_clans').select('clan_id, players').eq('round_id', rundeSvar.data.id)
+      : null
+    setRundeKlaner(Object.fromEntries((storrelseSvar?.data ?? []).map((rad) => [rad.clan_id, rad.players])))
     // Styrken er bare til hjelp, så siden virker uten den (f.eks. før spill-styrke.sql er kjørt)
     const rader = (styrkeSvar.data ?? []) as { player_id: string; strength: number; rounds: number; estimated: boolean }[]
     setStyrker(
@@ -494,10 +503,17 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
 
   const deltakere = spillere?.filter((s) => s.med) ?? []
   const utenKlan = deltakere.filter((s) => !s.klan)
-  const klanstyrker = klaner.map((klan) => {
-    const medlemmer = deltakere.filter((s) => s.klan === klan.id)
-    const sum = medlemmer.reduce((total, s) => total + (styrker.get(s.id)?.styrke ?? 0), 0)
-    return { ...klan, antall: medlemmer.length, sum }
+  // Mellom rundene vises klanene slik de blir i neste runde. Under en runde gjelder antallet fra da den startet, og
+  // runder som startet før bonusen fantes (ingen rader i round_clans), får ingen bonus.
+  const klanmedlemmer = rundePagar ? (spillere ?? []).filter((s) => s.klan) : deltakere
+  const antallNaa = tellSpillere(klanmedlemmer.map((s) => ({ clan_id: s.klan })))
+  const harRundeKlaner = Object.keys(rundeKlaner).length > 0
+  const antallPerKlan = rundePagar && harRundeKlaner ? rundeKlaner : antallNaa
+  const faktorer: Record<string, number> = rundePagar && !harRundeKlaner ? {} : klanfaktorer(antallPerKlan)
+  const klanrader: Klanrad[] = klaner.map((klan) => {
+    const faktor = faktorer[klan.id] ?? 1
+    const sum = klanmedlemmer.filter((s) => s.klan === klan.id).reduce((total, s) => total + (styrker.get(s.id)?.styrke ?? 0), 0)
+    return { ...klan, antall: antallPerKlan[klan.id] ?? 0, faktor, justert: styrker.size > 0 ? sum * faktor : null }
   })
 
   // Flyttemodus gir bare mening når det finnes mapper, og slutter hvis den siste mappen slettes
@@ -650,23 +666,26 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
       <div className="moc-kort">
         <h2>Runde</h2>
         {rundePagar ? (
-          <div className="moc-admin-rad">
-            <p className="moc-beskjed">
-              Runden slutter klokka {klokkeslett(runde.ends_at)}.
-              <br />
-              Temaer: {rundensTemaer.map((t) => t.navn).join(', ')}.
-            </p>
-            <button
-              type="button"
-              className="moc-knapp"
-              disabled={venter}
-              onClick={() => {
-                if (window.confirm('Avslutte runden nå?')) void utfor({ handling: 'avslutt-runde' })
-              }}
-            >
-              Avslutt runden
-            </button>
-          </div>
+          <>
+            <div className="moc-admin-rad">
+              <p className="moc-beskjed">
+                Runden slutter klokka {klokkeslett(runde.ends_at)}.
+                <br />
+                Temaer: {rundensTemaer.map((t) => t.navn).join(', ')}.
+              </p>
+              <button
+                type="button"
+                className="moc-knapp"
+                disabled={venter}
+                onClick={() => {
+                  if (window.confirm('Avslutte runden nå?')) void utfor({ handling: 'avslutt-runde' })
+                }}
+              >
+                Avslutt runden
+              </button>
+            </div>
+            {klanrader.length > 0 && <Klanoversikt klaner={klanrader} tekst="Antall spillere per klan da runden startet." />}
+          </>
         ) : (
           <>
             <div className="moc-admin-rad">
@@ -703,21 +722,13 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                 Uten klan: {utenKlan.map((s) => s.brukernavn).join(', ')}. De blir ikke med før de får en klan.
               </p>
             )}
-            {klaner.length > 0 && styrker.size > 0 && (
-              <div className="moc-admin-klanstyrke">
-                <p>Samlet styrke per klan (poeng per minutt fra tidligere runder):</p>
-                <ul>
-                  {klanstyrker.map((klan) => (
-                    <li key={klan.id}>
-                      <span className="moc-admin-klanfarge" style={{ background: klan.color }} aria-hidden="true" />
-                      <span>
-                        {klan.name} <span className="moc-admin-klanantall">({klan.antall})</span>
-                      </span>
-                      <strong>{formaterStyrke(klan.sum)}</strong>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            {klanrader.length > 0 && (
+              <Klanoversikt
+                klaner={klanrader}
+                tekst={`Klanene i neste runde. Antallet låses når runden starter.${
+                  styrker.size > 0 ? ' Styrken er poeng per minutt fra tidligere runder, ganget med bonusen.' : ''
+                }`}
+              />
             )}
             {klaner.length > 0 && (
               <div className="moc-admin-rad moc-admin-vis-lagene">
@@ -954,6 +965,29 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
 }
 
 /** Vises bare for læreren. Spillere uten historikk har fått medianen i rommet, og får ikke noe tall. */
+/**
+ * Antall spillere og bonusen for hver klan. Klaner med færre spillere enn de største får belønningen per riktige svar
+ * ganget med bonusen (klanbonus.ts). Styrken vises ganget med bonusen, fordi det er den balansert fordeling jevner ut.
+ */
+function Klanoversikt({ klaner, tekst }: { klaner: Klanrad[]; tekst: string }) {
+  return (
+    <div className="moc-admin-klanstyrke">
+      <p>{tekst}</p>
+      <ul>
+        {klaner.map((klan) => (
+          <li key={klan.id}>
+            <span className="moc-admin-klanfarge" style={{ background: klan.color }} aria-hidden="true" />
+            <span>
+              {klan.name} <span className="moc-admin-klanantall">({klanstorrelse(klan.antall, klan.faktor)})</span>
+            </span>
+            {klan.justert !== null && <strong>{formaterStyrke(klan.justert)}</strong>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function SpillerStyrke({ styrke }: { styrke: Styrke }) {
   if (styrke.anslatt) return <span className="moc-spiller-styrke">Ingen runder ennå</span>
   return (

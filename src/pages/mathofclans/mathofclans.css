@@ -249,6 +249,18 @@
   border-radius: 50%;
 }
 
+/* Bonusen for klaner med færre spillere enn de største */
+.moc-klanbonus {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .moc-ressurser {
   display: flex;
   gap: 20px;
@@ -1380,6 +1392,17 @@
 
 .moc-lag-medlemmer {
   overflow-wrap: anywhere;
+}
+
+.moc-lag-storrelse {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.moc-lag-bonus {
+  margin: 12px 0 0;
+  font-weight: 600;
 }
 
 /* Utmerkelser til spillerne når runden er over */
