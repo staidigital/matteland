@@ -1,4 +1,4 @@
-// Oppretter, endrer og sletter spillere og mapper, fordeler klaner og styrer runder. Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
+// Oppretter, endrer og sletter spillere og mapper, fordeler klaner, styrer runder og griper inn i dem (sabotasje). Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
 // Alt gjelder ett rom: en lærer styrer bare sitt eget, mens hovedadmin kan velge rom og dessuten opprette og slette lærere.
 // Publiseres med --no-verify-jwt, fordi innloggingen sjekkes her i koden.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -356,6 +356,42 @@ async function avsluttRunde(rom: string) {
   return svar(200, { ok: true })
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Egne feilmeldinger fra databasen (P0001) vises til læreren. */
+function rpcSvar(data: unknown, error: { code?: string; message: string } | null) {
+  if (!error) return svar(200, (data ?? { ok: true }) as Record<string, unknown>)
+  return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
+}
+
+/**
+ * Læreren griper inn i runden som pågår i rommet, for å jevne ut en skjev kamp. Databasen sjekker at klanen eller
+ * området hører til runden i rommet (spill-sabotasje.sql). Spillerne ser inngrepet som en hendelse i spillet.
+ */
+async function saboter(rom: string, inngrep: unknown, klan: unknown, omrade: unknown, minutter: unknown) {
+  const gyldigKlan = typeof klan === 'string' && UUID.test(klan)
+  switch (inngrep) {
+    case 'forsyninger': {
+      if (!gyldigKlan) return svar(400, { feil: 'Velg en klan.' })
+      const { data, error } = await admin.rpc('moc_sabotage_supplies', { p_room: rom, p_clan: klan })
+      return rpcSvar(data, error)
+    }
+    case 'storm': {
+      if (!gyldigKlan) return svar(400, { feil: 'Velg en klan.' })
+      if (typeof minutter !== 'number' || !Number.isInteger(minutter)) return svar(400, { feil: 'Ugyldig varighet.' })
+      const { data, error } = await admin.rpc('moc_sabotage_storm', { p_room: rom, p_clan: klan, p_minutes: minutter })
+      return rpcSvar(data, error)
+    }
+    case 'jordskjelv': {
+      if (typeof omrade !== 'string') return svar(400, { feil: 'Velg et område.' })
+      const { data, error } = await admin.rpc('moc_sabotage_earthquake', { p_room: rom, p_region: omrade })
+      return rpcSvar(data, error)
+    }
+    default:
+      return svar(400, { feil: 'Ukjent inngrep.' })
+  }
+}
+
 const LAERERHANDLINGER = ['opprett-laerer', 'bytt-laererpassord', 'slett-laerer']
 
 /** En lærer får alltid sitt eget rom. Hovedadmin kan velge et annet, og får ellers sitt eget. */
@@ -431,6 +467,8 @@ Deno.serve(async (req) => {
       return startRunde(rom, innhold.minutter, innhold.temaer)
     case 'avslutt-runde':
       return avsluttRunde(rom)
+    case 'saboter':
+      return saboter(rom, innhold.inngrep, innhold.klan, innhold.omrade, innhold.minutter)
     default:
       return svar(400, { feil: 'Ukjent handling.' })
   }

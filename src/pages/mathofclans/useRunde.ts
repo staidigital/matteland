@@ -6,8 +6,19 @@ export type Klan = { id: string; name: string; color: string }
 export type Spiller = { id: string; username: string; clan_id: string | null }
 export type Omradestatus = { region_id: string; clan_id: string | null; defenders: number; owned_since: string }
 export type Hendelse = { id: string; message: string; created_at: string }
-/** En animasjon som skal vises på kartet. Kommer bare via sanntid, så gamle hendelser spilles ikke av på nytt. */
-export type Effekt = { id: string; effect: 'nuke_hit' | 'nuke_intercepted'; region_id: string }
+/**
+ * En animasjon som skal vises på kartet. Kommer bare via sanntid, så gamle hendelser spilles ikke av på nytt.
+ * Nuker og jordskjelv treffer ett område (region_id). Storm og forsyninger treffer alle områdene til en klan (clan_id).
+ */
+export type Effekt = {
+  id: string
+  effect: 'nuke_hit' | 'nuke_intercepted' | 'jordskjelv' | 'storm' | 'forsyninger'
+  region_id: string | null
+  clan_id: string | null
+}
+const KARTEFFEKTER = new Set<string>(['nuke_hit', 'nuke_intercepted', 'jordskjelv', 'storm', 'forsyninger'])
+/** En tidsbegrenset effekt på en klan, lagt på av læreren (spill-sabotasje.sql). Virker til `until`. */
+export type Klaneffekt = { id: string; clan_id: string; kind: 'storm'; until: string }
 export type Spillerstatus = {
   soldiers: number
   gold: number
@@ -29,6 +40,8 @@ export type Tilstand = {
   poeng: Record<string, number>
   /** Antall spillere i hver klan da runden startet. Gir bonusen for klaner med færre spillere (klanbonus.ts). */
   klanstorrelser: Record<string, number>
+  /** Stormer og andre tidsbegrensede effekter i runden, også dem som er over. Sjekk `until` mot klokka. */
+  klaneffekter: Klaneffekt[]
 }
 
 const TOM: Tilstand = {
@@ -41,6 +54,7 @@ const TOM: Tilstand = {
   missilforsvar: [],
   poeng: {},
   klanstorrelser: {},
+  klaneffekter: [],
 }
 
 /** Holder spilltilstanden oppdatert med sanntidsendringer. Henter alt på nytt av og til i tilfelle noe glipper. */
@@ -90,7 +104,7 @@ export function useRunde(spillerId: string) {
     }
 
     const runde = rundeSvar.data
-    const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar, poengSvar, storrelseSvar] = runde
+    const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar, poengSvar, storrelseSvar, effektSvar] = runde
       ? await Promise.all([
           supabase.from('round_regions').select('region_id, clan_id, defenders, owned_since').eq('round_id', runde.id),
           supabase.from('round_events').select('id, message, created_at').eq('round_id', runde.id).order('created_at', { ascending: false }).limit(8),
@@ -99,8 +113,10 @@ export function useRunde(spillerId: string) {
           supabase.from('round_scores').select('clan_id, seconds').eq('round_id', runde.id),
           // Tom før spill-klanstorrelse.sql er kjørt, og for runder som startet før det. Da får ingen klan bonus.
           supabase.from('round_clans').select('clan_id, players').eq('round_id', runde.id),
+          // Gir en feil før spill-sabotasje.sql er kjørt. Da er det heller ingen stormer.
+          supabase.from('round_clan_effects').select('id, clan_id, kind, until').eq('round_id', runde.id),
         ])
-      : [null, null, null, null, null, null]
+      : [null, null, null, null, null, null, null]
 
     rundeId.current = runde?.id ?? null
     setFeil('')
@@ -114,6 +130,7 @@ export function useRunde(spillerId: string) {
       missilforsvar: (forsvarSvar?.data ?? []).map((rad) => rad.region_id),
       poeng: Object.fromEntries((poengSvar?.data ?? []).map((rad) => [rad.clan_id, Number(rad.seconds)])),
       klanstorrelser: Object.fromEntries((storrelseSvar?.data ?? []).map((rad) => [rad.clan_id, rad.players])),
+      klaneffekter: (effektSvar?.data ?? []) as Klaneffekt[],
     })
     setLastet(true)
   }, [spillerId])
@@ -138,15 +155,18 @@ export function useRunde(spillerId: string) {
         const klan = poeng.clan_id
         setTilstand((t) => ({ ...t, poeng: { ...t.poeng, [klan]: Number(poeng.seconds) } }))
       })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'round_clan_effects' }, ({ new: rad }) => {
+        const effekt = rad as Klaneffekt & { round_id: string }
+        if (effekt.round_id !== rundeId.current) return
+        setTilstand((t) => ({ ...t, klaneffekter: [...t.klaneffekter.filter((e) => e.id !== effekt.id), effekt] }))
+      })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'round_events' }, ({ new: rad }) => {
         if (rad.round_id !== rundeId.current) return
         setTilstand((t) => ({ ...t, hendelser: [rad as Hendelse, ...t.hendelser].slice(0, 8) }))
-        if (rad.effect === 'skatt') {
-          void oppdaterStatus()
-          return
-        }
-        const effekt = rad as Effekt
-        if (effekt.effect) setEffekter((liste) => [...liste, effekt])
+        // Skatten og forsyningene legges til av serveren, så soldatene og gullet hentes på nytt
+        if (rad.effect === 'skatt' || rad.effect === 'forsyninger') void oppdaterStatus()
+        if (rad.effect === 'skatt') return
+        if (KARTEFFEKTER.has(rad.effect)) setEffekter((liste) => [...liste, rad as Effekt])
         // Kjøp av missilforsvar gir ingen hendelse, så lagkameratenes kjøp fanges opp her eller av den jevnlige hentingen
         void oppdaterForsvar()
       })
