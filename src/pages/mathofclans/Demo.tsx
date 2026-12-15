@@ -1,23 +1,23 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import Spillskjerm, { type Handling } from './Spillskjerm.tsx'
-import { kanAdministrere, lagHandling, supabase, useSesjon } from './supabase.ts'
+import { erHovedadmin, lagHandling, supabase, useSesjon } from './supabase.ts'
 import { useNaa, useRunde } from './useRunde.ts'
 import './mathofclans.css'
 
-// Læreren er ikke spiller i demorunden, så «spill» brukes ikke, men Spillskjerm trenger den
+// Hovedadmin er ikke spiller i demorunden, så «spill» brukes ikke, men Spillskjerm trenger den
 const spill = lagHandling('spill')
 const administrer = lagHandling('administrer-spillere')
 
 /**
- * Demorunden til rommet, spilt av boter (spill-demo.sql). Læreren ser den som i en vanlig runde, og kan gripe inn med
- * sabotasjepanelet. Hovedadmin kan se demoen til et annet rom med `?rom=<id>`.
+ * Demorunden til rommet, spilt av boter (spill-demo.sql). Bare for hovedadmin, som ser den som i en vanlig runde og
+ * kan gripe inn med sabotasjepanelet. `?rom=<id>` gir demoen til et annet rom enn hovedadmins eget.
  */
 export default function Demo() {
   const sesjon = useSesjon()
 
   if (sesjon === undefined) return null
-  if (!sesjon || !kanAdministrere(sesjon)) return <Navigate to="/math-of-clans" replace />
+  if (!sesjon || !erHovedadmin(sesjon)) return <Navigate to="/math-of-clans" replace />
   return <Demovisning brukerId={sesjon.user.id} />
 }
 

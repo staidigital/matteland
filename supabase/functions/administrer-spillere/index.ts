@@ -368,7 +368,7 @@ type Demovalg = {
 const erHeltall = (verdi: unknown): verdi is number => typeof verdi === 'number' && Number.isInteger(verdi)
 
 /**
- * Starter en demorunde i demorommet til rommet (spill-demo.sql). Botene spiller av seg selv, og blander seg aldri med
+ * Bare for hovedadmin. Starter en demorunde i demorommet til rommet (spill-demo.sql). Botene spiller av seg selv, og blander seg aldri med
  * spillerne i rommet. En demo som allerede finnes, erstattes. Databasen sjekker grensene for tallene.
  */
 async function startDemo(rom: string, valg: Demovalg) {
@@ -458,6 +458,7 @@ async function saboter(rom: string, inngrep: unknown, klan: unknown, omrade: unk
 }
 
 const LAERERHANDLINGER = ['opprett-laerer', 'bytt-laererpassord', 'slett-laerer']
+const DEMOHANDLINGER = ['start-demo', 'slett-demo']
 
 /** En lærer får alltid sitt eget rom. Hovedadmin kan velge et annet, og får ellers sitt eget. Aldri et demorom. */
 async function finnRom(bruker: string, hovedadmin: boolean, onsket: unknown) {
@@ -498,6 +499,11 @@ Deno.serve(async (req) => {
       return byttLaererpassord(innhold.rom, innhold.passord)
     case 'slett-laerer':
       return slettLaerer(innhold.rom)
+  }
+
+  // Demorunder (spill-demo.sql) er bare for hovedadmin
+  if ((innhold.demo === true || DEMOHANDLINGER.includes(innhold.handling as string)) && !hovedadmin) {
+    return svar(403, { feil: 'Bare hovedadmin kan kjøre demorunder.' })
   }
 
   const rom = await finnRom(data.user.id, hovedadmin, innhold.rom)

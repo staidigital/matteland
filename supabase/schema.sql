@@ -14,8 +14,8 @@ create table public.rooms (
   owner_id uuid unique references auth.users (id) on delete cascade,
   -- Settes av «Vis lagene». rooms er i sanntidspublikasjonen, så spillerne henter de nye lagene når den endres.
   teams_shown_at timestamptz,
-  -- Demorommet til et vanlig rom, der boter spiller en demorunde. Har ingen eier, så alt som slår opp rommet til
-  -- læreren, finner bare det vanlige rommet.
+  -- Demorommet til et vanlig rom, der boter spiller en demorunde (bare for hovedadmin). Har ingen eier, så alt som
+  -- slår opp rommet til læreren, finner bare det vanlige rommet.
   demo_of uuid unique references public.rooms (id) on delete cascade,
   constraint rooms_eier_eller_demo check ((owner_id is null) <> (demo_of is null))
 );
@@ -72,29 +72,18 @@ as $$
   )
 $$;
 
--- Demorommet til læreren som er logget inn, eller null. Spillere eier ikke noe rom, og får derfor alltid null.
-create function public.moc_my_demo_room()
-returns uuid
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select d.id from public.rooms d join public.rooms r on r.id = d.demo_of where r.owner_id = auth.uid()
-$$;
+revoke execute on function public.moc_my_room() from public, anon;
+grant execute on function public.moc_my_room() to authenticated, service_role;
 
-revoke execute on function public.moc_my_room(), public.moc_my_demo_room() from public, anon;
-grant execute on function public.moc_my_room(), public.moc_my_demo_room() to authenticated, service_role;
-
--- Læreren ser også demorommet sitt
+-- Demorommene (demo_of) har ingen eier, så bare hovedadmin ser dem
 create policy "Eget rom, hovedadmin ser alle"
   on public.rooms for select to authenticated
-  using (public.is_admin() or id = (select public.moc_my_room()) or id = (select public.moc_my_demo_room()));
+  using (public.is_admin() or id = (select public.moc_my_room()));
 
 -- Klanene skal kunne se hvem som er med på hvilket lag. Passordene ligger i en egen tabell.
 create policy "Eget rom, hovedadmin ser alle"
   on public.players for select to authenticated
-  using (public.is_admin() or room_id = (select public.moc_my_room()) or room_id = (select public.moc_my_demo_room()));
+  using (public.is_admin() or room_id = (select public.moc_my_room()));
 
 create policy "Læreren ser passordene i rommet sitt, hovedadmin ser alle"
   on public.player_credentials for select to authenticated

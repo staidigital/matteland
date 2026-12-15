@@ -129,6 +129,7 @@ function Administrasjon({ brukerId, hovedadmin }: { brukerId: string; hovedadmin
           key={aktivt.id}
           rom={aktivt.id}
           romnavn={hovedadmin ? aktivt.navn : null}
+          hovedadmin={hovedadmin}
           meldEndring={meldEndring}
         />
       )}
@@ -305,10 +306,12 @@ type SpilleradministrasjonProps = {
   rom: string
   /** Vises som overskrift når hovedadmin kan bytte mellom rom. */
   romnavn: string | null
+  /** Demorunder er bare for hovedadmin */
+  hovedadmin: boolean
   meldEndring: () => void
 }
 
-function Spilleradministrasjon({ rom, romnavn, meldEndring }: SpilleradministrasjonProps) {
+function Spilleradministrasjon({ rom, romnavn, hovedadmin, meldEndring }: SpilleradministrasjonProps) {
   const [spillere, setSpillere] = useState<Spiller[] | null>(null)
   const [klaner, setKlaner] = useState<Klan[]>([])
   const [runde, setRunde] = useState<Runde | null>(null)
@@ -806,7 +809,7 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
         )}
       </div>
 
-      <Demokort rom={rom} />
+      {hovedadmin && <Demokort rom={rom} />}
 
       <form className="moc-kort" onSubmit={opprettMappe}>
         <h2>Mapper</h2>
@@ -990,7 +993,7 @@ const DEMOTEMPO = [
 type Demo = { id: string; slutter: string | null; boter: number; klaner: number }
 
 /**
- * Demorunde med boter (spill-demo.sql): læreren kan teste spillet alene. Botene spiller i et eget demorom, så de
+ * Bare for hovedadmin. Demorunde med boter (spill-demo.sql), for å teste spillet alene. Botene spiller i et eget demorom, så de
  * blander seg aldri med spillerne i rommet, og demoen kan kjøres mens klassen spiller en vanlig runde.
  */
 function Demokort({ rom }: { rom: string }) {
@@ -1063,7 +1066,8 @@ function Demokort({ rom }: { rom: string }) {
       <h2>Demorunde</h2>
       <p className="moc-beskjed moc-demo-forklaring">
         Test spillet alene: botene svarer på oppgaver, angriper og forsterker av seg selv, og du følger med som i en vanlig
-        runde. De spiller i et eget demorom, så spillerne dine merker ingenting, og demorunder teller ikke i statistikken.
+        runde. De spiller i et eget demorom, så spillerne i rommet merker ingenting, og demorunder teller ikke i
+        statistikken. Bare du som hovedadmin ser demokortet.
       </p>
 
       {demo && (

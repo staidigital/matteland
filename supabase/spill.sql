@@ -108,11 +108,10 @@ alter table public.round_events enable row level security;
 
 create policy "Innloggede leser" on public.regions for select to authenticated using (true);
 
--- Læreren ser også demorommet sitt (moc_my_demo_room, se demorunden nederst)
 create policy "Eget rom, hovedadmin ser alle" on public.clans for select to authenticated
-  using (public.is_admin() or room_id = (select public.moc_my_room()) or room_id = (select public.moc_my_demo_room()));
+  using (public.is_admin() or room_id = (select public.moc_my_room()));
 create policy "Eget rom, hovedadmin ser alle" on public.rounds for select to authenticated
-  using (public.is_admin() or room_id = (select public.moc_my_room()) or room_id = (select public.moc_my_demo_room()));
+  using (public.is_admin() or room_id = (select public.moc_my_room()));
 
 -- Følger tilgangen til runden: underspørringen gir bare treff på runder den innloggede får lese
 create policy "Runder i eget rom" on public.round_regions for select to authenticated
@@ -1380,10 +1379,10 @@ to service_role;
 select cron.schedule('moc-pirater', '* * * * *', 'select public.moc_pirates_warn()');
 select cron.schedule('moc-pirater-land', '* * * * *', 'select public.moc_pirates_land()');
 
--- Demorunde: læreren kan starte en runde som spilles av boter i et eget demorom (rooms.demo_of), og følge med på den
--- som observatør. Botene er vanlige rader i players (is_bot) uten innlogging. Jobben moc-boter lar dem svare (de later
+-- Demorunde: hovedadmin kan starte en runde som spilles av boter i et eget demorom (rooms.demo_of), og følge med på
+-- den som observatør. Lærerne har ikke tilgang. Botene er vanlige rader i players (is_bot) uten innlogging. Jobben moc-boter lar dem svare (de later
 -- bare som de svarer riktig eller feil), angripe, forsterke og handle i butikken med de samme funksjonene som ekte
--- spillere. Demoen slettes når læreren sletter den, når en ny startes, og ellers 15 minutter etter at runden er over.
+-- spillere. Demoen slettes når hovedadmin sletter den, når en ny startes, og ellers 15 minutter etter at runden er over.
 
 -- Innstillingene til hver bot. Bare for serveren.
 create table public.demo_bots (
