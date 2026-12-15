@@ -1,10 +1,17 @@
 <!doctype html>
-<html lang="nb">
+<html lang="nb" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Matteland</title>
+    <script>
+      // Setter det lagrede temaet før siden tegnes, så den ikke blinker i feil farge. Tavla er standard.
+      // Samme nøkkel som i src/tema.ts.
+      try {
+        if (localStorage.getItem('matteland-tema') === 'light') document.documentElement.dataset.theme = 'light'
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
