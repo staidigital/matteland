@@ -340,6 +340,16 @@ async function startRunde(rom: string, minutter: unknown, temaer: unknown) {
   return svar(200, { ok: true })
 }
 
+/**
+ * Nullstiller forrige runde i rommet, så spillerne ser de nye lagene og kan sette seg sammen før runden starter.
+ * Databasen avviser det mens en runde pågår, og når rommet ikke har klaner.
+ */
+async function visLagene(rom: string) {
+  const { error } = await admin.rpc('moc_show_teams', { p_room: rom })
+  if (error) return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
 async function avsluttRunde(rom: string) {
   const { error } = await admin.rpc('moc_end_round', { p_room: rom })
   if (error) return svar(500, { feil: error.message })
@@ -415,6 +425,8 @@ Deno.serve(async (req) => {
       return settMappe(rom, innhold.ider ?? (innhold.id === undefined ? undefined : [innhold.id]), innhold.mappe)
     case 'velg-mappe-til-runde':
       return velgMappeTilRunde(rom, innhold.mappe)
+    case 'vis-lagene':
+      return visLagene(rom)
     case 'start-runde':
       return startRunde(rom, innhold.minutter, innhold.temaer)
     case 'avslutt-runde':

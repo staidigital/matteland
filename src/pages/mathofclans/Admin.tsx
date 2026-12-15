@@ -481,6 +481,13 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
   const valgteTemaer = temaer ?? (runde?.topics?.length ? runde.topics : alleTemaer)
   const rundensTemaer = runde?.topics?.length ? TEMAER.filter((t) => runde.topics?.includes(t.id)) : TEMAER
 
+  function visLagene() {
+    if (runde && !window.confirm('Nullstille forrige runde og vise de nye lagene?')) return
+    // Temaene fra forrige runde er standardvalget, og de forsvinner med runden. Derfor låses valget her.
+    if (temaer === null) setTemaer(valgteTemaer)
+    void utfor({ handling: 'vis-lagene' })
+  }
+
   function byttTema(id: string) {
     setTemaer(valgteTemaer.includes(id) ? valgteTemaer.filter((t) => t !== id) : [...valgteTemaer, id])
   }
@@ -710,6 +717,18 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                     </li>
                   ))}
                 </ul>
+              </div>
+            )}
+            {klaner.length > 0 && (
+              <div className="moc-admin-rad moc-admin-vis-lagene">
+                <button type="button" className="moc-knapp" disabled={venter || lagrerValg > 0} onClick={visLagene}>
+                  Vis lagene
+                </button>
+                <p className="moc-beskjed">
+                  {runde
+                    ? 'Spillerne ser fortsatt forrige runde. «Vis lagene» nullstiller den og viser de nye klanene.'
+                    : 'Spillerne ser lagene nå. Endrer du klanene, trykker du «Vis lagene» igjen.'}
+                </p>
               </div>
             )}
             <fieldset className="moc-admin-temaer">

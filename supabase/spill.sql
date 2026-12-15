@@ -199,6 +199,31 @@ as $$
   update public.rounds set ends_at = now() where room_id = p_room and ends_at > now();
 $$;
 
+-- «Vis lagene»: sletter rommets runder mellom to runder, så spillerne ser de nye lagene i stedet for forrige runde.
+-- teams_shown_at endres også, så spillerne henter lagene på nytt selv om det ikke fantes noen runde å slette.
+create function public.moc_show_teams(p_room uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  -- Samme lås som moc_start_round, så knappene ikke kan gå i beina på hverandre
+  perform 1 from public.rooms where id = p_room for update;
+  if not found then
+    raise exception 'Fant ikke rommet.' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.rounds where room_id = p_room and ends_at > now()) then
+    raise exception 'Lagene kan ikke vises mens en runde pågår.' using errcode = 'P0001';
+  end if;
+  if not exists (select 1 from public.clans where room_id = p_room) then
+    raise exception 'Fordel spillerne på klaner først.' using errcode = 'P0001';
+  end if;
+
+  delete from public.rounds where room_id = p_room;
+  update public.rooms set teams_shown_at = now() where id = p_room;
+end;
+$$;
+
 -- Registrerer et svar. Bare ubesvarte oppgaver teller, så samme svar kan ikke sendes inn to ganger.
 create function public.moc_answer(p_player uuid, p_task uuid, p_correct boolean)
 returns jsonb
@@ -380,12 +405,14 @@ $$;
 -- Funksjonene stoler på spiller-id-en de får, så bare Edge Functions får kalle dem
 revoke execute on function
   public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
+  public.moc_show_teams(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 from public, anon, authenticated;
 
 grant execute on function
   public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
+  public.moc_show_teams(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 to service_role;
