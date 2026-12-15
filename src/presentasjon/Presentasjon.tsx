@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import './fonter.css';
 import './presentasjon.css';
 import type { Lysbilde } from './ui';
+import { byttTema } from '../tema';
 
 type Props = {
   lysbilder: Lysbilde[];
@@ -23,7 +24,6 @@ export const Presentasjon: React.FC<Props> = ({ lysbilder: LYSBILDER, tilbake })
   const [notat, setNotat] = useState(false);
   const [linje, setLinje] = useState(true);
   const [hjelp, setHjelp] = useState(false);
-  const [tema, setTema] = useState<'light' | 'dark'>();
   const stage = useRef<HTMLElement>(null);
 
   const go = useCallback((n: number, f = 0) => {
@@ -84,13 +84,6 @@ export const Presentasjon: React.FC<Props> = ({ lysbilder: LYSBILDER, tilbake })
     else document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
 
-  const byttTema = useCallback(() => {
-    setTema((t) => {
-      const mork = t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      return mork ? 'light' : 'dark';
-    });
-  }, []);
-
   // Tastatur – også presentasjonsklikkere (de sender PageDown/PageUp)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -147,13 +140,13 @@ export const Presentasjon: React.FC<Props> = ({ lysbilder: LYSBILDER, tilbake })
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [next, prev, go, fullskjerm, byttTema, SISTE]);
+  }, [next, prev, go, fullskjerm, SISTE]);
 
   const L = LYSBILDER[i];
   const S = L.C;
 
   return (
-    <div className="presentasjon" data-theme={tema}>
+    <div className="presentasjon">
       <main className="stage" ref={stage}>
         <S key={i} frag={frag} setFrag={setFrag} />
       </main>
@@ -174,7 +167,7 @@ export const Presentasjon: React.FC<Props> = ({ lysbilder: LYSBILDER, tilbake })
                 <tr><td>← · PageUp</td><td>Forrige steg eller lysbilde</td></tr>
                 <tr><td>N</td><td>Vis/skjul lærernotat</td></tr>
                 <tr><td>F</td><td>Fullskjerm</td></tr>
-                <tr><td>T</td><td>Bytt mellom lys og mørk</td></tr>
+                <tr><td>T</td><td>Bytt mellom rutepapir og tavle</td></tr>
                 <tr><td>H</td><td>Skjul/vis kontrollinjen</td></tr>
                 <tr><td>Home / End</td><td>Første / siste lysbilde</td></tr>
               </tbody>
@@ -201,7 +194,7 @@ export const Presentasjon: React.FC<Props> = ({ lysbilder: LYSBILDER, tilbake })
         <button className={'btn' + (notat ? ' on' : '')} onClick={() => setNotat((v) => !v)} title="Lærernotat (N)">
           Notat
         </button>
-        <button className="btn" onClick={byttTema} title="Bytt tema (T)" aria-label="Bytt mellom lyst og mørkt tema">
+        <button className="btn" onClick={byttTema} title="Bytt tema (T)" aria-label="Bytt mellom rutepapir og tavle">
           ◐
         </button>
         <button className="btn" onClick={fullskjerm} title="Fullskjerm (F)">
