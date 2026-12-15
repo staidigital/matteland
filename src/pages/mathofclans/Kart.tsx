@@ -29,11 +29,11 @@ type Props = {
 }
 
 /** Fjerner animasjonen fra lista når den har spilt ferdig. */
-function useFerdig(id: string, onFerdig: (id: string) => void) {
+function useFerdig(id: string, onFerdig: (id: string) => void, millisekunder = 2400) {
   useEffect(() => {
-    const tidtaker = setTimeout(() => onFerdig(id), 2400)
+    const tidtaker = setTimeout(() => onFerdig(id), millisekunder)
     return () => clearTimeout(tidtaker)
-  }, [id, onFerdig])
+  }, [id, onFerdig, millisekunder])
 }
 
 /** En nuke som faller ned over et område, og enten treffer eller blir skutt ned på veien. */
@@ -151,6 +151,105 @@ function ForsyningEffekt({ effekt, omrader, onFerdig }: { effekt: Effekt; omrade
   )
 }
 
+/** Et svart flagg med hodeskalle. Står på områdene piratene holder, og bæres fram når de sprer seg. */
+function Piratflagg() {
+  return (
+    <>
+      <line className="moc-piratflagg-stang" x1={0} y1={12} x2={0} y2={-14} />
+      <path className="moc-piratflagg-duk" d="M0 -14 L20 -14 L17 -7 L20 0 L0 0 Z" />
+      <circle className="moc-piratflagg-skalle" cx={8.5} cy={-8} r={3.2} />
+      <path className="moc-piratflagg-skalle" d="M4 -3 L13 -3" />
+    </>
+  )
+}
+
+/** Piratskipet sett fra siden, med vannlinja i 0. Seiler mot høyre. */
+function Piratskip() {
+  return (
+    <>
+      <line className="moc-skip-mast" x1={0} y1={0} x2={0} y2={-44} />
+      <path className="moc-skip-seil" d="M-17 -38 Q-2 -34 15 -38 L15 -12 Q-2 -16 -17 -12 Z" />
+      <circle className="moc-piratflagg-skalle" cx={-1} cy={-25} r={4.5} />
+      <path className="moc-skip-vimpel" d="M0 -44 L14 -48 L0 -52 Z" />
+      <path className="moc-skip-skrog" d="M-30 -2 L30 -2 L22 12 L-24 12 Z" />
+    </>
+  )
+}
+
+/** Kanten av kartet som ligger nærmest punktet, litt utenfor, så skipet kommer inn fra havet. */
+function narmesteKant(x: number, y: number) {
+  const kanter = [
+    { x: -60, y, avstand: x },
+    { x: kart.bredde + 60, y, avstand: kart.bredde - x },
+    { x, y: -60, avstand: y },
+    { x, y: kart.hoyde + 60, avstand: kart.hoyde - y },
+  ]
+  return kanter.reduce((naermest, kant) => (kant.avstand < naermest.avstand ? kant : naermest))
+}
+
+/** Nedtellingen før piratene går i land. Bestemmes på serveren (moc_pirate_settings), her står den for å vises. */
+export const NEDTELLING_MS = 5000
+
+/**
+ * Området piratene skal ta, blinker under nedtellingen. Fjernes når piratene går i land (useRunde), eller etter en
+ * stund hvis landingen aldri kommer, for eksempel fordi klanene jaget piratene de skulle rykke fram fra.
+ */
+function PiratvarselEffekt({ effekt, onFerdig }: { effekt: Effekt; onFerdig: (id: string) => void }) {
+  const omrade = OMRADER.find((o) => o.id === effekt.region_id)
+  useFerdig(effekt.id, onFerdig, NEDTELLING_MS + 4000)
+  if (!omrade) return null
+  return <path className="moc-pirat-mal" d={omrade.sti} />
+}
+
+/** Etter nedtellingen: piratskipet seiler inn fra kanten av kartet, eller piratene marsjerer fra nabo-området. */
+function PiratEffekt({ effekt, onFerdig }: { effekt: Effekt; onFerdig: (id: string) => void }) {
+  const omrade = OMRADER.find((o) => o.id === effekt.region_id)
+  const fra = OMRADER.find((o) => o.id === effekt.source_region_id)
+  useFerdig(effekt.id, onFerdig, 3200)
+  if (!omrade) return null
+
+  const start = fra ?? narmesteKant(omrade.x, omrade.y)
+  const bane = { '--fra-x': `${start.x - omrade.x}px`, '--fra-y': `${start.y - omrade.y}px` } as CSSProperties
+  // Skipet seiler mot høyre, så det speilvendes når det kommer fra høyre side
+  const speil = start.x > omrade.x ? 'scale(-1 1)' : undefined
+
+  return (
+    <g className="moc-pirater" transform={`translate(${omrade.x} ${omrade.y})`}>
+      <g className={fra ? 'moc-pirater-marsj' : 'moc-pirater-seil'} style={bane}>
+        {fra ? (
+          <g transform="scale(1.6)">
+            <Piratflagg />
+          </g>
+        ) : (
+          <g transform={speil}>
+            <Piratskip />
+          </g>
+        )}
+      </g>
+      <text className="moc-nuke-tekst moc-pirater-tekst" textAnchor="middle" y={-58}>
+        Pirater!
+      </text>
+    </g>
+  )
+}
+
+/** Piratflagget går ned når en klan tar området tilbake. */
+function PiratJagetEffekt({ effekt, onFerdig }: { effekt: Effekt; onFerdig: (id: string) => void }) {
+  const omrade = OMRADER.find((o) => o.id === effekt.region_id)
+  useFerdig(effekt.id, onFerdig)
+  if (!omrade) return null
+  return (
+    <g className="moc-pirater-jaget" transform={`translate(${omrade.x} ${omrade.y})`}>
+      <g className="moc-pirater-flagg-ned" transform="translate(-6 0) scale(1.6)">
+        <Piratflagg />
+      </g>
+      <text className="moc-nuke-tekst" textAnchor="middle" y={-34}>
+        Piratene er jaget!
+      </text>
+    </g>
+  )
+}
+
 function Karteffekt({ effekt, omrader, onFerdig }: { effekt: Effekt; omrader: Record<string, Omradestatus>; onFerdig: (id: string) => void }) {
   switch (effekt.effect) {
     case 'nuke_hit':
@@ -162,6 +261,12 @@ function Karteffekt({ effekt, omrader, onFerdig }: { effekt: Effekt; omrader: Re
       return <StormEffekt effekt={effekt} omrader={omrader} onFerdig={onFerdig} />
     case 'forsyninger':
       return <ForsyningEffekt effekt={effekt} omrader={omrader} onFerdig={onFerdig} />
+    case 'pirater_varsel':
+      return <PiratvarselEffekt effekt={effekt} onFerdig={onFerdig} />
+    case 'pirater':
+      return <PiratEffekt effekt={effekt} onFerdig={onFerdig} />
+    case 'pirater_jaget':
+      return <PiratJagetEffekt effekt={effekt} onFerdig={onFerdig} />
   }
 }
 
@@ -191,9 +296,11 @@ export default function Kart({
         if (mal) klasser.push(mal.has(omrade.id) ? 'moc-mal' : 'moc-ikke-mal')
         const harForsvar = missilforsvar.includes(omrade.id)
         const iStorm = !!status?.clan_id && !!stormKlaner?.has(status.clan_id)
+        const pirater = !!status?.pirates_since
+        if (pirater) klasser.push('moc-pirat-omrade')
         const beskrivelse = omrade.stengt
           ? `${omrade.navn}, stengt`
-          : `${omrade.navn}, ${status?.defenders ?? omrade.forsvarere} forsvarere${harForsvar ? ', missilforsvar' : ''}${iStorm ? ', storm' : ''}`
+          : `${omrade.navn}, ${pirater ? 'pirater, ' : ''}${status?.defenders ?? omrade.forsvarere} forsvarere${harForsvar ? ', missilforsvar' : ''}${iStorm ? ', storm' : ''}`
         return (
           <g
             key={omrade.id}
@@ -235,6 +342,11 @@ export default function Kart({
             )}
             {iStorm && (
               <path className="moc-stormsky" transform={`translate(${omrade.x - 38} ${omrade.y + 20}) scale(0.5)`} d={SKY} />
+            )}
+            {pirater && (
+              <g className="moc-piratflagg" transform={`translate(${omrade.x - 42} ${omrade.y + 20})`}>
+                <Piratflagg />
+              </g>
             )}
           </g>
         )

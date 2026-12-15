@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import Kart, { OMRADER } from './Kart.tsx'
+import Kart, { NEDTELLING_MS, OMRADER } from './Kart.tsx'
 import { bonusforklaring, formaterFaktor, klanfaktorer, klanstorrelse } from './klanbonus.ts'
 import Matte from './Matte.tsx'
 import Sabotasjepanel from './Sabotasjepanel.tsx'
@@ -20,6 +20,8 @@ const NIVAER = [
 const SKATT_PER_OMRADE = 2
 const SOLDATPAKKE = { soldater: 10, pris: 30 }
 const PRIS = { nuke: 150, missil: 100 }
+// Gullet klanen finner når den jager piratene fra et område (spill-pirater.sql)
+const PIRATBELONNING = 10
 
 type Vare = keyof typeof PRIS
 
@@ -212,6 +214,8 @@ export default function Spillskjerm({
   const faktorer = klanfaktorer(tilstand.klanstorrelser)
   const minFaktor = klanId ? (faktorer[klanId] ?? 1) : 1
   const kartmal = skjelvSikte ? skjelvMal : aktivtSikte ? mal[aktivtSikte] : null
+  // Det siste piratvarselet. Forsvinner når piratene har gått i land.
+  const piratvarsel = aktiv ? effekter.filter((e) => e.effect === 'pirater_varsel').at(-1) : undefined
 
   return (
     <div className="moc-spill">
@@ -265,18 +269,21 @@ export default function Spillskjerm({
 
       <div className="moc-spillflate">
         <div className="moc-kartflate" ref={kartflate}>
-          <Kart
-            omrader={tilstand.omrader}
-            klaner={tilstand.klaner}
-            valgt={valgt}
-            angripbare={kartmal ? INGEN : angripbare}
-            onVelg={vedValgPaKart}
-            missilforsvar={tilstand.missilforsvar}
-            mal={kartmal}
-            effekter={effekter}
-            onEffektFerdig={fjernEffekt}
-            stormKlaner={aktiv ? new Set(Object.keys(stormer)) : INGEN}
-          />
+          <div className="moc-kartramme">
+            <Kart
+              omrader={tilstand.omrader}
+              klaner={tilstand.klaner}
+              valgt={valgt}
+              angripbare={kartmal ? INGEN : angripbare}
+              onVelg={vedValgPaKart}
+              missilforsvar={tilstand.missilforsvar}
+              mal={kartmal}
+              effekter={effekter}
+              onEffektFerdig={fjernEffekt}
+              stormKlaner={aktiv ? new Set(Object.keys(stormer)) : INGEN}
+            />
+            {piratvarsel && <Piratvarsel key={piratvarsel.id} effekt={piratvarsel} />}
+          </div>
           {(kanSpille || valgt) && (
             <Kontrollinje
               id={valgt}
@@ -366,6 +373,38 @@ export default function Spillskjerm({
   )
 }
 
+/**
+ * «Piratangrep!» med nedtelling til piratene går i land. Ligger i et hjørne av kartet og tar ikke imot klikk, så
+ * spillerne kan fortsette med det de holder på med.
+ */
+function Piratvarsel({ effekt }: { effekt: Effekt }) {
+  const [naa, setNaa] = useState(() => Date.now())
+  useEffect(() => {
+    const tidtaker = setInterval(() => setNaa(Date.now()), 200)
+    return () => clearInterval(tidtaker)
+  }, [])
+  const igjen = Math.ceil((effekt.mottatt + NEDTELLING_MS - naa) / 1000)
+  const mot = OMRADER.find((o) => o.id === effekt.region_id)?.navn
+  const fra = OMRADER.find((o) => o.id === effekt.source_region_id)?.navn
+
+  return (
+    <div className="moc-piratvarsel" role="alert">
+      <svg className="moc-piratvarsel-flagg" viewBox="-4 -18 28 32" aria-hidden="true">
+        <line x1={0} y1={12} x2={0} y2={-14} />
+        <path d="M0 -14 L20 -14 L17 -7 L20 0 L0 0 Z" />
+        <circle cx={8.5} cy={-8} r={3.2} />
+      </svg>
+      <div>
+        <strong>Piratangrep!</strong>
+        <small>{fra ? `Fra ${fra} mot ${mot}` : `Et piratskip styrer mot ${mot}`}</small>
+      </div>
+      <span className="moc-piratvarsel-tall" aria-hidden="true">
+        {igjen > 0 ? igjen : 'Nå!'}
+      </span>
+    </div>
+  )
+}
+
 function Kontrollinje({
   id,
   tilstand,
@@ -438,6 +477,7 @@ function Kontrollinje({
     }
     settStatus(data.status as unknown as Spillerstatus)
     if (erEgen) settSvar({ riktig: true, tekst: 'Forsvaret er forsterket.' })
+    else if (data.pirater) settSvar({ riktig: true, tekst: `Du jaget piratene fra ${omrade.navn}, og klanen fant ${PIRATBELONNING} gull!` })
     else if (data.erobret) settSvar({ riktig: true, tekst: `Du erobret ${omrade.navn}!` })
     else settSvar({ riktig: false, tekst: 'Forsvaret holdt, men de mistet soldater.' })
   }
@@ -485,9 +525,10 @@ function Kontrollinje({
           </>
         ) : omrade && status ? (
           <span>
-            <strong>{omrade.navn}</strong> · {eier ? eier.name : 'Nøytralt'} · {status.defenders} forsvarere
+            <strong>{omrade.navn}</strong> · {eier ? eier.name : status.pirates_since ? 'Pirater' : 'Nøytralt'} · {status.defenders} forsvarere
             {omrade.terreng > 1 && ` · terreng +${Math.round((omrade.terreng - 1) * 100)} %`}
             {harForsvar && ' · missilforsvar'}
+            {kanSpille && kanAngripe && status.pirates_since && ` · Jag piratene og finn ${PIRATBELONNING} gull`}
             {kanSpille && kanAngripe && (
               antall > styrke
                 ? <strong className="moc-kontroll-nok"> · Nok til å erobre</strong>
