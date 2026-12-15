@@ -3,6 +3,7 @@
 // Publiseres med --no-verify-jwt, fordi innloggingen sjekkes her i koden.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { TEMAER } from '../spill/oppgaver.ts'
+import { fordelBalansert, fordelTilfeldig } from './klaner.ts'
 
 const EPOST_DOMENE = 'spillere.matteland.no'
 const GYLDIG_BRUKERNAVN = /^[a-z0-9_-]{2,30}$/
@@ -167,9 +168,15 @@ async function rundePagar(rom: string) {
   return data !== null
 }
 
-/** Lager nye klaner i rommet og fordeler spillerne som er med i neste runde, tilfeldig. De andre mister klanen sin. */
-async function fordelKlaner(rom: string, storrelse: unknown) {
+/**
+ * Lager nye klaner i rommet og fordeler spillerne som er med i neste runde. De andre mister klanen sin.
+ * Balansert (standard) gir klaner med omtrent lik samlet styrke, ut fra statistikken fra tidligere runder.
+ */
+async function fordelKlaner(rom: string, storrelse: unknown, fordeling: unknown) {
   if (typeof storrelse !== 'number' || storrelse < 1) return svar(400, { feil: 'Ugyldig klanstørrelse.' })
+  if (fordeling !== undefined && fordeling !== 'balansert' && fordeling !== 'tilfeldig') {
+    return svar(400, { feil: 'Ukjent fordeling.' })
+  }
   if (await rundePagar(rom)) return svar(400, { feil: 'Klanene kan ikke fordeles mens en runde pågår.' })
 
   const { data: spillere, error } = await admin.from('players').select('id').eq('room_id', rom).eq('in_next_round', true)
@@ -178,6 +185,16 @@ async function fordelKlaner(rom: string, storrelse: unknown) {
 
   const antall = Math.ceil(spillere.length / storrelse)
   if (antall > KLANNAVN.length) return svar(400, { feil: `Det kan være høyst ${KLANNAVN.length} klaner. Velg større klaner.` })
+
+  let grupper: string[][]
+  if (fordeling === 'tilfeldig') {
+    grupper = fordelTilfeldig(spillere.map((s) => s.id), antall)
+  } else {
+    const { data: styrker, error: styrkeFeil } = await admin.rpc('moc_player_strengths', { p_room: rom })
+    if (styrkeFeil) return svar(500, { feil: styrkeFeil.message })
+    const styrke = new Map((styrker as { player_id: string; strength: number }[]).map((r) => [r.player_id, Number(r.strength)]))
+    grupper = fordelBalansert(spillere.map((s) => ({ id: s.id, styrke: styrke.get(s.id) ?? 0 })), antall)
+  }
 
   const { error: slettFeil } = await admin.from('clans').delete().eq('room_id', rom)
   if (slettFeil) return svar(500, { feil: slettFeil.message })
@@ -188,11 +205,8 @@ async function fordelKlaner(rom: string, storrelse: unknown) {
     .select('id')
   if (klanFeil) return svar(500, { feil: klanFeil.message })
 
-  const stokket = [...spillere].sort(() => Math.random() - 0.5)
   const resultater = await Promise.all(
-    stokket.map((spiller, i) =>
-      admin.from('players').update({ clan_id: klaner[i % antall].id }).eq('id', spiller.id),
-    ),
+    grupper.map((ider, i) => admin.from('players').update({ clan_id: klaner[i].id }).in('id', ider)),
   )
   const feil = resultater.find((r) => r.error)?.error
   if (feil) return svar(500, { feil: feil.message })
@@ -298,7 +312,7 @@ Deno.serve(async (req) => {
     case 'slett':
       return slett(rom, innhold.id)
     case 'fordel-klaner':
-      return fordelKlaner(rom, innhold.storrelse)
+      return fordelKlaner(rom, innhold.storrelse, innhold.fordeling)
     case 'sett-klan':
       return settKlan(rom, innhold.id, innhold.klan)
     case 'sett-med':

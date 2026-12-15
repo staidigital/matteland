@@ -3,6 +3,8 @@
 Undervisningsmateriell i matematikk (React + Vite). Struktur, byggesteiner for presentasjoner og taster er beskrevet i
 README.md.
 
+Branching policy og andre regler for agenter: @AGENTS.md
+
 ## Presentasjoner
 
 - Vedlegg om temaet (kapitler fra læreboka, oppgavesett o.l.) er kun inspirasjon. Presentasjonen skal ikke være en

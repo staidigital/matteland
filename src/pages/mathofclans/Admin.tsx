@@ -6,7 +6,9 @@ import { TEMAER } from './temaer.ts'
 import './mathofclans.css'
 
 type Spiller = { id: string; brukernavn: string; passord: string; klan: string | null; med: boolean }
-type Klan = { id: string; name: string }
+type Klan = { id: string; name: string; color: string }
+/** Vektede poeng per minutt i de siste rundene. `anslatt` betyr at spilleren ikke har historikk og har fått medianen. */
+type Styrke = { styrke: number; runder: number; anslatt: boolean }
 type Runde = { ends_at: string; topics: string[] | null }
 type Rom = { id: string; navn: string; eier: string }
 
@@ -31,6 +33,10 @@ async function kall(innhold: Record<string, unknown>) {
     if (svar?.feil) return svar.feil as string
   }
   return 'Fikk ikke kontakt med serveren.'
+}
+
+function formaterStyrke(styrke: number) {
+  return styrke.toLocaleString('nb-NO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }
 
 function klokkeslett(tid: string) {
@@ -288,6 +294,8 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
   const [runde, setRunde] = useState<Runde | null>(null)
   const [minutter, setMinutter] = useState('15')
   const [klanstorrelse, setKlanstorrelse] = useState('4')
+  const [fordeling, setFordeling] = useState<'balansert' | 'tilfeldig'>('balansert')
+  const [styrker, setStyrker] = useState<Map<string, Styrke>>(new Map())
   // Null til læreren endrer noe: da gjelder temaene fra forrige runde, eller alle
   const [temaer, setTemaer] = useState<string[] | null>(null)
   const [brukernavn, setBrukernavn] = useState('')
@@ -298,11 +306,12 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
 
   const hentSpillere = useCallback(async () => {
     // Tabellene peker begge på auth.users, så de hentes hver for seg og settes sammen her
-    const [spillerSvar, passordSvar, klanSvar, rundeSvar] = await Promise.all([
+    const [spillerSvar, passordSvar, klanSvar, rundeSvar, styrkeSvar] = await Promise.all([
       supabase.from('players').select('id, username, clan_id, in_next_round').eq('room_id', rom).order('username'),
       supabase.from('player_credentials').select('user_id, password_plain'),
-      supabase.from('clans').select('id, name').eq('room_id', rom).order('name'),
+      supabase.from('clans').select('id, name, color').eq('room_id', rom).order('name'),
       supabase.from('rounds').select('ends_at, topics').eq('room_id', rom).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.rpc('moc_room_strengths', { p_room: rom }),
     ])
     if (spillerSvar.error || passordSvar.error || klanSvar.error || rundeSvar.error) {
       setFeil('Kunne ikke hente spillerne.')
@@ -320,6 +329,11 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
     )
     setKlaner(klanSvar.data)
     setRunde(rundeSvar.data)
+    // Styrken er bare til hjelp, så siden virker uten den (f.eks. før spill-styrke.sql er kjørt)
+    const rader = (styrkeSvar.data ?? []) as { player_id: string; strength: number; rounds: number; estimated: boolean }[]
+    setStyrker(
+      new Map(rader.map((rad) => [rad.player_id, { styrke: Number(rad.strength), runder: rad.rounds, anslatt: rad.estimated }])),
+    )
   }, [rom])
 
   useEffect(() => {
@@ -384,6 +398,11 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
 
   const deltakere = spillere?.filter((s) => s.med) ?? []
   const utenKlan = deltakere.filter((s) => !s.klan)
+  const klanstyrker = klaner.map((klan) => {
+    const medlemmer = deltakere.filter((s) => s.klan === klan.id)
+    const sum = medlemmer.reduce((total, s) => total + (styrker.get(s.id)?.styrke ?? 0), 0)
+    return { ...klan, antall: medlemmer.length, sum }
+  })
 
   return (
     <>
@@ -420,13 +439,20 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                   ))}
                 </select>
               </label>
+              <label>
+                Fordeling
+                <select value={fordeling} onChange={(e) => setFordeling(e.target.value as 'balansert' | 'tilfeldig')}>
+                  <option value="balansert">Balansert</option>
+                  <option value="tilfeldig">Tilfeldig</option>
+                </select>
+              </label>
               <button
                 type="button"
                 className="moc-knapp"
                 disabled={venter || lagrerValg > 0 || deltakere.length === 0}
                 onClick={() => {
                   if (klaner.length === 0 || window.confirm('Lage nye klaner? De gamle forsvinner.')) {
-                    void utfor({ handling: 'fordel-klaner', storrelse: Number(klanstorrelse) })
+                    void utfor({ handling: 'fordel-klaner', storrelse: Number(klanstorrelse), fordeling })
                   }
                 }}
               >
@@ -437,6 +463,22 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
               <p className="moc-admin-varsel" role="status">
                 Uten klan: {utenKlan.map((s) => s.brukernavn).join(', ')}. De blir ikke med før de får en klan.
               </p>
+            )}
+            {klaner.length > 0 && styrker.size > 0 && (
+              <div className="moc-admin-klanstyrke">
+                <p>Samlet styrke per klan (poeng per minutt fra tidligere runder):</p>
+                <ul>
+                  {klanstyrker.map((klan) => (
+                    <li key={klan.id}>
+                      <span className="moc-admin-klanfarge" style={{ background: klan.color }} aria-hidden="true" />
+                      <span>
+                        {klan.name} <span className="moc-admin-klanantall">({klan.antall})</span>
+                      </span>
+                      <strong>{formaterStyrke(klan.sum)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             <fieldset className="moc-admin-temaer">
               <legend>Temaer i oppgavene</legend>
@@ -558,6 +600,7 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                 <span className="moc-spiller-info">
                   <strong>{spiller.brukernavn}</strong>
                   <code>{spiller.passord}</code>
+                  {styrker.has(spiller.id) && <SpillerStyrke styrke={styrker.get(spiller.id)!} />}
                 </span>
               </label>
               <div className="moc-spiller-valg">
@@ -589,5 +632,15 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
         </ul>
       )}
     </>
+  )
+}
+
+/** Vises bare for læreren. Spillere uten historikk har fått medianen i rommet, og får ikke noe tall. */
+function SpillerStyrke({ styrke }: { styrke: Styrke }) {
+  if (styrke.anslatt) return <span className="moc-spiller-styrke">Ingen runder ennå</span>
+  return (
+    <span className="moc-spiller-styrke">
+      Styrke {formaterStyrke(styrke.styrke)} ({styrke.runder} {styrke.runder === 1 ? 'runde' : 'runder'})
+    </span>
   )
 }
