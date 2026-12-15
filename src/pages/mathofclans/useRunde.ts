@@ -78,8 +78,35 @@ const TOM: Tilstand = {
   klaneffekter: [],
 }
 
-/** Holder spilltilstanden oppdatert med sanntidsendringer. Henter alt på nytt av og til i tilfelle noe glipper. */
-export function useRunde(spillerId: string) {
+/** Klokka, oppdatert hvert sekund. */
+export function useNaa() {
+  const [naa, setNaa] = useState(() => Date.now())
+  useEffect(() => {
+    const tidtaker = setInterval(() => setNaa(Date.now()), 1000)
+    return () => clearInterval(tidtaker)
+  }, [])
+  return naa
+}
+
+/**
+ * Finner rommet som skal vises. Gir `null` når det ikke finnes noe å vise (f.eks. ingen demorunde), og kaster en
+ * feil med meldingen som skal vises når noe gikk galt. Må være stabil (useCallback), ellers hentes alt hele tiden.
+ */
+export type Romkilde = () => Promise<string | null>
+
+/** Rommet til den innloggede. RLS skjuler de andre rommene, men hovedadmin ser alle og må derfor velge sitt eget. */
+async function mittRom() {
+  const { data, error } = await supabase.rpc('moc_my_room')
+  if (error) throw new Error('Kunne ikke hente spillet. Prøver igjen snart.')
+  if (!data) throw new Error('Brukeren din hører ikke til noe rom.')
+  return data as string
+}
+
+/**
+ * Holder spilltilstanden oppdatert med sanntidsendringer. Henter alt på nytt av og til i tilfelle noe glipper.
+ * Viser rommet til den innloggede, eller rommet `romkilde` gir (demorunden).
+ */
+export function useRunde(spillerId: string, romkilde: Romkilde = mittRom) {
   const [tilstand, setTilstand] = useState<Tilstand>(TOM)
   const [lastet, setLastet] = useState(false)
   const [feil, setFeil] = useState('')
@@ -107,11 +134,19 @@ export function useRunde(spillerId: string) {
   }, [spillerId])
 
   const hent = useCallback(async () => {
-    // Hvert rom har sitt eget spill. RLS skjuler de andre rommene, men hovedadmin ser alle og må derfor velge sitt eget.
-    const romSvar = await supabase.rpc('moc_my_room')
-    const rom = romSvar.data as string | null
-    if (romSvar.error || !rom) {
-      setFeil(romSvar.error ? 'Kunne ikke hente spillet. Prøver igjen snart.' : 'Brukeren din hører ikke til noe rom.')
+    // Hvert rom har sitt eget spill
+    let rom: string | null
+    try {
+      rom = await romkilde()
+    } catch (e) {
+      setFeil(e instanceof Error ? e.message : 'Kunne ikke hente spillet. Prøver igjen snart.')
+      return
+    }
+    if (!rom) {
+      rundeId.current = null
+      setFeil('')
+      setTilstand(TOM)
+      setLastet(true)
       return
     }
     const [rundeSvar, klanSvar, spillerSvar] = await Promise.all([
@@ -154,7 +189,7 @@ export function useRunde(spillerId: string) {
       klaneffekter: (effektSvar?.data ?? []) as Klaneffekt[],
     })
     setLastet(true)
-  }, [spillerId])
+  }, [spillerId, romkilde])
 
   useEffect(() => {
     void hent()

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { createClient, type Session } from '@supabase/supabase-js'
+import { createClient, FunctionsHttpError, type Session } from '@supabase/supabase-js'
+import type { Handling } from './Spillskjerm.tsx'
 
 // Publishable-nøkkelen er laget for å ligge åpent i frontend. Tilgangen styres av RLS i databasen.
 const SUPABASE_URL = 'https://zyebusmnciiiwqszycsg.supabase.co'
@@ -26,6 +27,19 @@ export function erHovedadmin(session: Session) {
 /** Både hovedadmin og lærere har et eget rom de administrerer. */
 export function kanAdministrere(session: Session) {
   return erHovedadmin(session) || session.user.app_metadata.role === 'laerer'
+}
+
+/** Kaller en Edge Function og gir enten svaret eller feilmeldingen fra serveren. */
+export function lagHandling(funksjon: 'spill' | 'administrer-spillere'): Handling {
+  return async (innhold) => {
+    const { data, error } = await supabase.functions.invoke(funksjon, { body: innhold })
+    if (!error) return { data }
+    if (error instanceof FunctionsHttpError) {
+      const svar = await error.context.json().catch(() => null)
+      if (svar?.feil) return { feil: svar.feil as string }
+    }
+    return { feil: 'Fikk ikke kontakt med serveren.' }
+  }
 }
 
 /** Gir `undefined` mens sesjonen lastes, og `null` når ingen er innlogget. */

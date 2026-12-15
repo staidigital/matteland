@@ -4,6 +4,7 @@ import { FunctionsHttpError } from '@supabase/supabase-js'
 import { klanfaktorer, klanstorrelse, tellSpillere } from './klanbonus.ts'
 import { erHovedadmin, kanAdministrere, supabase, useSesjon } from './supabase.ts'
 import { TEMAER } from './temaer.ts'
+import { useNaa } from './useRunde.ts'
 import './mathofclans.css'
 
 type Spiller = { id: string; brukernavn: string; passord: string; klan: string | null; med: boolean; mappe: string | null }
@@ -78,7 +79,8 @@ function Administrasjon({ brukerId, hovedadmin }: { brukerId: string; hovedadmin
   const [versjon, setVersjon] = useState(0)
 
   const hentRom = useCallback(async () => {
-    const { data, error } = await supabase.from('rooms').select('id, name, owner_id').order('name')
+    // Demorommene (spill-demo.sql) vises bare i demokortet til rommet de hører til
+    const { data, error } = await supabase.from('rooms').select('id, name, owner_id').is('demo_of', null).order('name')
     if (error) {
       setFeil('Kunne ikke hente rommene.')
       return
@@ -155,7 +157,7 @@ function Romoversikt({ rom, brukerId, aktivt, velg, hentRom, versjon }: Romovers
 
   const hentOversikt = useCallback(async () => {
     const [spillerSvar, rundeSvar, passordSvar] = await Promise.all([
-      supabase.from('players').select('room_id'),
+      supabase.from('players').select('room_id').eq('is_bot', false),
       supabase.from('rounds').select('room_id, ends_at').gt('ends_at', new Date().toISOString()),
       supabase.from('player_credentials').select('user_id, password_plain'),
     ])
@@ -804,6 +806,8 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
         )}
       </div>
 
+      <Demokort rom={rom} />
+
       <form className="moc-kort" onSubmit={opprettMappe}>
         <h2>Mapper</h2>
         <p className="moc-beskjed moc-mappe-forklaring">
@@ -975,6 +979,182 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
  * Antall spillere og bonusen for hver klan. Klaner med færre spillere enn de største får belønningen per riktige svar
  * ganget med bonusen (klanbonus.ts). Styrken vises ganget med bonusen, fordi det er den balansert fordeling jevner ut.
  */
+/** Hvor mange sekunder det i snitt går mellom hver gang en bot gjør noe (rounds i spill-demo.sql). */
+const DEMOTEMPO = [
+  { sekunder: 20, navn: 'Rolig' },
+  { sekunder: 10, navn: 'Normal' },
+  { sekunder: 5, navn: 'Raskt' },
+  { sekunder: 2, navn: 'Spol fram' },
+]
+
+type Demo = { id: string; slutter: string | null; boter: number; klaner: number }
+
+/**
+ * Demorunde med boter (spill-demo.sql): læreren kan teste spillet alene. Botene spiller i et eget demorom, så de
+ * blander seg aldri med spillerne i rommet, og demoen kan kjøres mens klassen spiller en vanlig runde.
+ */
+function Demokort({ rom }: { rom: string }) {
+  const [demo, setDemo] = useState<Demo | null>(null)
+  const [boter, setBoter] = useState('12')
+  const [klaner, setKlaner] = useState('4')
+  const [minutter, setMinutter] = useState('10')
+  const [tempo, setTempo] = useState('10')
+  const [skjev, setSkjev] = useState(false)
+  const [pirater, setPirater] = useState(true)
+  const [feil, setFeil] = useState('')
+  const [venter, setVenter] = useState(false)
+  const naa = useNaa()
+
+  const hentDemo = useCallback(async () => {
+    const { data: demorom, error } = await supabase.from('rooms').select('id').eq('demo_of', rom).maybeSingle()
+    if (error) {
+      setFeil('Kunne ikke hente demorunden.')
+      return
+    }
+    if (!demorom) {
+      setDemo(null)
+      return
+    }
+    const [rundeSvar, botSvar, klanSvar] = await Promise.all([
+      supabase.from('rounds').select('ends_at').eq('room_id', demorom.id).maybeSingle(),
+      supabase.from('players').select('id', { count: 'exact', head: true }).eq('room_id', demorom.id),
+      supabase.from('clans').select('id', { count: 'exact', head: true }).eq('room_id', demorom.id),
+    ])
+    setDemo({
+      id: demorom.id,
+      slutter: rundeSvar.data?.ends_at ?? null,
+      boter: botSvar.count ?? 0,
+      klaner: klanSvar.count ?? 0,
+    })
+  }, [rom])
+
+  useEffect(() => {
+    void hentDemo()
+  }, [hentDemo])
+
+  async function utfor(innhold: Record<string, unknown>) {
+    setVenter(true)
+    setFeil('')
+    const feilmelding = await kall({ ...innhold, rom })
+    if (feilmelding) setFeil(feilmelding)
+    await hentDemo()
+    setVenter(false)
+    return !feilmelding
+  }
+
+  function start() {
+    if (demo && !window.confirm('Starte en ny demorunde? Den gamle slettes.')) return
+    void utfor({
+      handling: 'start-demo',
+      boter: Number(boter),
+      klaner: Number(klaner),
+      minutter: Number(minutter),
+      tempo: Number(tempo),
+      skjev,
+      pirater,
+    })
+  }
+
+  const pagar = demo?.slutter != null && Date.parse(demo.slutter) > naa
+  const lenke = `/math-of-clans/demo?rom=${rom}`
+
+  return (
+    <div className="moc-kort">
+      <h2>Demorunde</h2>
+      <p className="moc-beskjed moc-demo-forklaring">
+        Test spillet alene: botene svarer på oppgaver, angriper og forsterker av seg selv, og du følger med som i en vanlig
+        runde. De spiller i et eget demorom, så spillerne dine merker ingenting, og demorunder teller ikke i statistikken.
+      </p>
+
+      {demo && (
+        <div className="moc-admin-rad moc-demo-status">
+          <p className="moc-beskjed">
+            {pagar && demo.slutter
+              ? `Demorunden pågår til klokka ${klokkeslett(demo.slutter)}.`
+              : 'Demorunden er over, og slettes av seg selv et kvarter etter at den sluttet.'}{' '}
+            {demo.boter} boter i {demo.klaner} klaner.
+          </p>
+          <Link className="moc-knapp moc-demo-apne" to={lenke}>
+            Åpne demoen
+          </Link>
+          <button
+            type="button"
+            className="moc-knapp-liten"
+            disabled={venter}
+            onClick={() => {
+              if (window.confirm('Slette demoen? Botene og klanene forsvinner.')) void utfor({ handling: 'slett-demo' })
+            }}
+          >
+            Slett demoen
+          </button>
+        </div>
+      )}
+
+      <div className="moc-admin-rad moc-admin-start">
+        <label>
+          Boter
+          <select
+            value={boter}
+            onChange={(e) => {
+              setBoter(e.target.value)
+              if (Number(klaner) > Number(e.target.value)) setKlaner(e.target.value)
+            }}
+          >
+            {[4, 6, 8, 12, 16, 20, 30, 40].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Klaner
+          <select value={klaner} onChange={(e) => setKlaner(e.target.value)}>
+            {[2, 3, 4, 5, 6, 7, 8, 9, 10]
+              .filter((n) => n <= Number(boter))
+              .map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+          </select>
+        </label>
+        <label>
+          Minutter
+          <select value={minutter} onChange={(e) => setMinutter(e.target.value)}>
+            {[5, 10, 15, 20, 30].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Tempo
+          <select value={tempo} onChange={(e) => setTempo(e.target.value)}>
+            {DEMOTEMPO.map((t) => (
+              <option key={t.sekunder} value={t.sekunder}>
+                {t.navn}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label title="Den første klanen får flinke boter som handler oftere, så den tar ledelsen. Fint for å teste «Jevn ut kampen».">
+          <input type="checkbox" checked={skjev} onChange={(e) => setSkjev(e.target.checked)} />
+          Skjev kamp
+        </label>
+        <label title="Av og til går pirater i land og tar et tilfeldig kystområde">
+          <input type="checkbox" checked={pirater} onChange={(e) => setPirater(e.target.checked)} />
+          Pirater
+        </label>
+        <button type="button" className="moc-knapp" disabled={venter} onClick={start}>
+          Start demorunde
+        </button>
+      </div>
+
+      {feil && (
+        <p className="moc-feil" role="alert">
+          {feil}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Klanoversikt({ klaner, tekst }: { klaner: Klanrad[]; tekst: string }) {
   return (
     <div className="moc-admin-klanstyrke">
