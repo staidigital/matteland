@@ -2,6 +2,7 @@
 
 create table public.clans (
   id uuid primary key default gen_random_uuid(),
+  room_id uuid not null references public.rooms (id) on delete cascade,
   name text not null,
   color text not null
 );
@@ -21,10 +22,14 @@ create table public.regions (
   neighbors text[] not null default '{}'
 );
 
+-- Hvert rom har sin egen runde, så flere rom kan spille samtidig
 create table public.rounds (
   id uuid primary key default gen_random_uuid(),
+  room_id uuid not null references public.rooms (id) on delete cascade,
   started_at timestamptz not null default now(),
-  ends_at timestamptz not null
+  ends_at timestamptz not null,
+  -- Temaene oppgavene trekkes fra. Null betyr alle.
+  topics text[]
 );
 
 create table public.round_regions (
@@ -32,6 +37,8 @@ create table public.round_regions (
   region_id text not null references public.regions (id) on delete cascade,
   clan_id uuid references public.clans (id) on delete set null,
   defenders integer not null,
+  -- Når klanen tok området. Brukes til kontrollpoengene.
+  owned_since timestamptz not null default now(),
   primary key (round_id, region_id)
 );
 
@@ -70,7 +77,7 @@ create table public.round_events (
 );
 create index on public.round_events (round_id, created_at desc);
 
--- Tilgang: innloggede kan lese spilltilstanden. All skriving går via Edge Functions.
+-- Tilgang: innloggede kan lese spilltilstanden i sitt eget rom. All skriving går via Edge Functions.
 alter table public.clans enable row level security;
 alter table public.regions enable row level security;
 alter table public.rounds enable row level security;
@@ -79,16 +86,20 @@ alter table public.player_stats enable row level security;
 alter table public.tasks enable row level security;
 alter table public.round_events enable row level security;
 
-create policy "Innloggede leser" on public.clans for select to authenticated using (true);
 create policy "Innloggede leser" on public.regions for select to authenticated using (true);
-create policy "Innloggede leser" on public.rounds for select to authenticated using (true);
-create policy "Innloggede leser" on public.round_regions for select to authenticated using (true);
-create policy "Innloggede leser" on public.player_stats for select to authenticated using (true);
-create policy "Innloggede leser" on public.round_events for select to authenticated using (true);
 
--- Klanene skal kunne se hvem som er med på hvilket lag. Passordene ligger i en egen tabell.
-drop policy "Spiller ser seg selv, admin ser alle" on public.players;
-create policy "Innloggede leser" on public.players for select to authenticated using (true);
+create policy "Eget rom, hovedadmin ser alle" on public.clans for select to authenticated
+  using (public.is_admin() or room_id = (select public.moc_my_room()));
+create policy "Eget rom, hovedadmin ser alle" on public.rounds for select to authenticated
+  using (public.is_admin() or room_id = (select public.moc_my_room()));
+
+-- Følger tilgangen til runden: underspørringen gir bare treff på runder den innloggede får lese
+create policy "Runder i eget rom" on public.round_regions for select to authenticated
+  using (exists (select 1 from public.rounds r where r.id = round_id));
+create policy "Runder i eget rom" on public.player_stats for select to authenticated
+  using (exists (select 1 from public.rounds r where r.id = round_id));
+create policy "Runder i eget rom" on public.round_events for select to authenticated
+  using (exists (select 1 from public.rounds r where r.id = round_id));
 
 revoke all on
   public.clans, public.regions, public.rounds, public.round_regions,
@@ -107,8 +118,21 @@ to service_role;
 
 alter publication supabase_realtime add table public.rounds, public.round_regions, public.round_events;
 
--- Starter en ny runde. Forrige runde slettes.
-create function public.moc_start_round(p_minutes integer)
+-- Runden som pågår i rommet til spilleren, eller null
+create function public.moc_active_round(p_player uuid)
+returns uuid
+language sql
+stable
+set search_path = ''
+as $$
+  select r.id from public.rounds r
+    join public.players p on p.room_id = r.room_id
+    where p.id = p_player and r.ends_at > now()
+$$;
+
+-- Starter en ny runde i rommet. Forrige runde i rommet slettes. Andre rom berøres ikke.
+-- p_topics er temaene oppgavene skal trekkes fra. Null betyr alle.
+create function public.moc_start_round(p_room uuid, p_minutes integer, p_topics text[] default null)
 returns uuid
 language plpgsql
 set search_path = ''
@@ -117,15 +141,22 @@ declare
   v_round uuid;
   v_clans integer;
 begin
-  if exists (select 1 from public.rounds where ends_at > now()) then
+  -- Hindrer at to samtidige kall starter hver sin runde i samme rom
+  perform 1 from public.rooms where id = p_room for update;
+  if not found then
+    raise exception 'Fant ikke rommet.' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.rounds where room_id = p_room and ends_at > now()) then
     raise exception 'En runde er allerede i gang.' using errcode = 'P0001';
   end if;
 
   -- Spillere som er valgt bort, er ikke med. Klaner de etterlater tomme, skal ikke få område på kartet.
-  update public.players set clan_id = null where not in_next_round and clan_id is not null;
-  delete from public.clans c where not exists (select 1 from public.players p where p.clan_id = c.id);
+  update public.players set clan_id = null
+    where room_id = p_room and not in_next_round and clan_id is not null;
+  delete from public.clans c
+    where c.room_id = p_room and not exists (select 1 from public.players p where p.clan_id = c.id);
 
-  select count(*) into v_clans from public.clans;
+  select count(*) into v_clans from public.clans where room_id = p_room;
   if v_clans = 0 then
     raise exception 'Fordel spillerne på klaner først.' using errcode = 'P0001';
   end if;
@@ -133,9 +164,9 @@ begin
     raise exception 'Det er for mange klaner til kartet.' using errcode = 'P0001';
   end if;
 
-  delete from public.rounds where true;
-  insert into public.rounds (ends_at)
-    values (now() + make_interval(mins => p_minutes))
+  delete from public.rounds where room_id = p_room;
+  insert into public.rounds (room_id, ends_at, topics)
+    values (p_room, now() + make_interval(mins => p_minutes), p_topics)
     returning id into v_round;
 
   insert into public.round_regions (round_id, region_id, defenders)
@@ -146,24 +177,24 @@ begin
     from (
       select r.id as region_id, c.id as clan_id
       from (select id, row_number() over (order by start_order) as nr from public.regions where start_order is not null) r
-      join (select id, row_number() over (order by name) as nr from public.clans) c on c.nr = r.nr
+      join (select id, row_number() over (order by name) as nr from public.clans where room_id = p_room) c on c.nr = r.nr
     ) s
     where rr.round_id = v_round and rr.region_id = s.region_id;
 
   insert into public.player_stats (round_id, player_id, soldiers)
-    select v_round, id, 20 from public.players where clan_id is not null;
+    select v_round, id, 20 from public.players where room_id = p_room and clan_id is not null;
 
   insert into public.round_events (round_id, message) values (v_round, 'Runden har startet!');
   return v_round;
 end;
 $$;
 
-create function public.moc_end_round()
+create function public.moc_end_round(p_room uuid)
 returns void
 language sql
 set search_path = ''
 as $$
-  update public.rounds set ends_at = now() where ends_at > now();
+  update public.rounds set ends_at = now() where room_id = p_room and ends_at > now();
 $$;
 
 -- Registrerer et svar. Bare ubesvarte oppgaver teller, så samme svar kan ikke sendes inn to ganger.
@@ -247,7 +278,7 @@ declare
   v_strength integer;
   v_captured boolean;
 begin
-  select id into v_round from public.rounds where ends_at > now();
+  v_round := public.moc_active_round(p_player);
   if v_round is null then
     raise exception 'Ingen runde er i gang.' using errcode = 'P0001';
   end if;
@@ -317,7 +348,7 @@ declare
   v_clan uuid;
   v_stats public.player_stats;
 begin
-  select id into v_round from public.rounds where ends_at > now();
+  v_round := public.moc_active_round(p_player);
   if v_round is null then
     raise exception 'Ingen runde er i gang.' using errcode = 'P0001';
   end if;
@@ -345,13 +376,13 @@ $$;
 
 -- Funksjonene stoler på spiller-id-en de får, så bare Edge Functions får kalle dem
 revoke execute on function
-  public.moc_start_round(integer), public.moc_end_round(),
+  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 from public, anon, authenticated;
 
 grant execute on function
-  public.moc_start_round(integer), public.moc_end_round(),
+  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 to service_role;
@@ -407,7 +438,7 @@ declare
   v_round uuid;
   v_stats public.player_stats;
 begin
-  select id into v_round from public.rounds where ends_at > now();
+  v_round := public.moc_active_round(p_player);
   if v_round is null then
     raise exception 'Ingen runde er i gang.' using errcode = 'P0001';
   end if;
@@ -444,7 +475,7 @@ declare
   v_stats public.player_stats;
   v_intercepted boolean;
 begin
-  select id into v_round from public.rounds where ends_at > now();
+  v_round := public.moc_active_round(p_player);
   if v_round is null then
     raise exception 'Ingen runde er i gang.' using errcode = 'P0001';
   end if;
@@ -511,7 +542,7 @@ declare
   v_clan uuid;
   v_stats public.player_stats;
 begin
-  select id into v_round from public.rounds where ends_at > now();
+  v_round := public.moc_active_round(p_player);
   if v_round is null then
     raise exception 'Ingen runde er i gang.' using errcode = 'P0001';
   end if;
@@ -552,3 +583,104 @@ from public, anon, authenticated;
 grant execute on function
   public.moc_buy_soldiers(uuid, integer), public.moc_nuke(uuid, text), public.moc_missile_defense(uuid, text)
 to service_role;
+
+-- Kontrollpoeng: klanen får 1 poeng per minutt for hvert område den eier. Vinneren er klanen med flest poeng,
+-- så det lønner seg å ta områder tidlig og holde dem, ikke å spare soldatene til slutten.
+-- Tiden for områdene en klan eier nå, regnes ut av owned_since. Når et område bytter eier, flyttes tiden hit.
+create table public.round_scores (
+  round_id uuid not null references public.rounds (id) on delete cascade,
+  clan_id uuid not null references public.clans (id) on delete cascade,
+  seconds numeric not null default 0,
+  primary key (round_id, clan_id)
+);
+
+alter table public.round_scores enable row level security;
+
+create policy "Runder i eget rom" on public.round_scores for select to authenticated
+  using (exists (select 1 from public.rounds r where r.id = round_id));
+
+revoke all on public.round_scores from anon, authenticated;
+grant select on public.round_scores to authenticated;
+grant all on public.round_scores to service_role;
+
+alter publication supabase_realtime add table public.round_scores;
+
+-- Gir den forrige eieren tiden den holdt området, og starter klokka på nytt for den nye.
+-- Tid etter at runden er slutt, teller ikke. Hoppes over når klanen selv slettes, for da finnes den ikke lenger.
+create function public.moc_credit_holding()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_seconds numeric;
+begin
+  if old.clan_id is not null and exists (select 1 from public.clans where id = old.clan_id) then
+    select extract(epoch from least(now(), r.ends_at) - old.owned_since) into v_seconds
+      from public.rounds r where r.id = old.round_id;
+    if v_seconds > 0 then
+      insert into public.round_scores (round_id, clan_id, seconds)
+        values (old.round_id, old.clan_id, v_seconds)
+        on conflict (round_id, clan_id) do update set seconds = public.round_scores.seconds + excluded.seconds;
+    end if;
+  end if;
+  new.owned_since := now();
+  return new;
+end;
+$$;
+
+create trigger moc_credit_holding
+  before update of clan_id on public.round_regions
+  for each row
+  when (old.clan_id is distinct from new.clan_id)
+  execute function public.moc_credit_holding();
+
+-- Skatt: hvert minutt gir hvert område 2 gull til klanen som eier det, delt likt på medlemmene og rundet opp.
+-- Runder som nettopp har startet, hoppes over, så den første skatten ikke kommer etter bare noen sekunder.
+create function public.moc_collect_tax()
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_round uuid;
+  v_message text;
+begin
+  for v_round in
+    select id from public.rounds where ends_at > now() and started_at < now() - interval '30 seconds'
+  loop
+    with eiere as (
+      select clan_id, count(*) as omrader from public.round_regions
+        where round_id = v_round and clan_id is not null
+        group by clan_id
+    ), medlemmer as (
+      select s.player_id, p.clan_id, count(*) over (partition by p.clan_id) as antall
+        from public.player_stats s join public.players p on p.id = s.player_id
+        where s.round_id = v_round and p.clan_id is not null
+    ), andeler as (
+      select m.player_id, m.clan_id, ceil(2.0 * e.omrader / m.antall)::integer as gull
+        from medlemmer m join eiere e on e.clan_id = m.clan_id
+    ), utbetalt as (
+      update public.player_stats s set gold = s.gold + a.gull
+        from andeler a
+        where s.round_id = v_round and s.player_id = a.player_id
+        returning a.clan_id, a.gull
+    )
+    select string_agg(c.name || ' ' || u.gull || ' gull hver', ', ' order by u.gull desc, c.name)
+      into v_message
+      from (select distinct clan_id, gull from utbetalt) u
+      join public.clans c on c.id = u.clan_id;
+
+    if v_message is not null then
+      insert into public.round_events (round_id, message, effect)
+        values (v_round, 'Skatt for områdene: ' || v_message, 'skatt');
+    end if;
+  end loop;
+end;
+$$;
+
+revoke execute on function public.moc_collect_tax() from public, anon, authenticated;
+grant execute on function public.moc_collect_tax() to service_role;
+
+create extension if not exists pg_cron;
+select cron.schedule('moc-skatt', '* * * * *', 'select public.moc_collect_tax()');

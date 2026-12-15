@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from './supabase.ts'
 
 export type Runde = { id: string; started_at: string; ends_at: string }
 export type Klan = { id: string; name: string; color: string }
 export type Spiller = { id: string; username: string; clan_id: string | null }
-export type Omradestatus = { region_id: string; clan_id: string | null; defenders: number }
+export type Omradestatus = { region_id: string; clan_id: string | null; defenders: number; owned_since: string }
 export type Hendelse = { id: string; message: string; created_at: string }
 /** En animasjon som skal vises på kartet. Kommer bare via sanntid, så gamle hendelser spilles ikke av på nytt. */
 export type Effekt = { id: string; effect: 'nuke_hit' | 'nuke_intercepted'; region_id: string }
@@ -25,9 +25,11 @@ export type Tilstand = {
   status: Spillerstatus | null
   /** Områdene der klanen din har missilforsvar. RLS skjuler forsvaret til andre klaner. */
   missilforsvar: string[]
+  /** Sekunder hver klan har eid områder den ikke lenger eier. Tiden for områdene den eier nå, kommer i tillegg. */
+  poeng: Record<string, number>
 }
 
-const TOM: Tilstand = { runde: null, klaner: [], spillere: [], omrader: {}, hendelser: [], status: null, missilforsvar: [] }
+const TOM: Tilstand = { runde: null, klaner: [], spillere: [], omrader: {}, hendelser: [], status: null, missilforsvar: [], poeng: {} }
 
 /** Holder spilltilstanden oppdatert med sanntidsendringer. Henter alt på nytt av og til i tilfelle noe glipper. */
 export function useRunde(spillerId: string) {
@@ -35,17 +37,40 @@ export function useRunde(spillerId: string) {
   const [lastet, setLastet] = useState(false)
   const [feil, setFeil] = useState('')
   const [effekter, setEffekter] = useState<Effekt[]>([])
+  const rundeId = useRef<string | null>(null)
 
   const oppdaterForsvar = useCallback(async () => {
-    const { data } = await supabase.from('round_missile_defenses').select('region_id')
-    if (data) setTilstand((t) => ({ ...t, missilforsvar: data.map((rad) => rad.region_id) }))
+    const { data } = await supabase.from('round_missile_defenses').select('round_id, region_id')
+    if (data) {
+      setTilstand((t) => ({ ...t, missilforsvar: data.filter((rad) => rad.round_id === t.runde?.id).map((rad) => rad.region_id) }))
+    }
   }, [])
 
+  // Skatten legges til av serveren hvert minutt, så gullet hentes på nytt når skattemeldingen kommer
+  const oppdaterStatus = useCallback(async () => {
+    const runde = rundeId.current
+    if (!runde) return
+    const { data } = await supabase
+      .from('player_stats')
+      .select('soldiers, gold, correct, wrong, cooldown_until')
+      .eq('round_id', runde)
+      .eq('player_id', spillerId)
+      .maybeSingle()
+    if (data) setTilstand((t) => (t.runde?.id === runde ? { ...t, status: data } : t))
+  }, [spillerId])
+
   const hent = useCallback(async () => {
+    // Hvert rom har sitt eget spill. RLS skjuler de andre rommene, men hovedadmin ser alle og må derfor velge sitt eget.
+    const romSvar = await supabase.rpc('moc_my_room')
+    const rom = romSvar.data as string | null
+    if (romSvar.error || !rom) {
+      setFeil(romSvar.error ? 'Kunne ikke hente spillet. Prøver igjen snart.' : 'Brukeren din hører ikke til noe rom.')
+      return
+    }
     const [rundeSvar, klanSvar, spillerSvar] = await Promise.all([
-      supabase.from('rounds').select('id, started_at, ends_at').order('started_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('clans').select('id, name, color').order('name'),
-      supabase.from('players').select('id, username, clan_id').order('username'),
+      supabase.from('rounds').select('id, started_at, ends_at').eq('room_id', rom).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('clans').select('id, name, color').eq('room_id', rom).order('name'),
+      supabase.from('players').select('id, username, clan_id').eq('room_id', rom).order('username'),
     ])
     if (rundeSvar.error || klanSvar.error || spillerSvar.error) {
       setFeil('Kunne ikke hente spillet. Prøver igjen snart.')
@@ -53,15 +78,17 @@ export function useRunde(spillerId: string) {
     }
 
     const runde = rundeSvar.data
-    const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar] = runde
+    const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar, poengSvar] = runde
       ? await Promise.all([
-          supabase.from('round_regions').select('region_id, clan_id, defenders').eq('round_id', runde.id),
+          supabase.from('round_regions').select('region_id, clan_id, defenders, owned_since').eq('round_id', runde.id),
           supabase.from('round_events').select('id, message, created_at').eq('round_id', runde.id).order('created_at', { ascending: false }).limit(8),
           supabase.from('player_stats').select('soldiers, gold, correct, wrong, cooldown_until').eq('round_id', runde.id).eq('player_id', spillerId).maybeSingle(),
           supabase.from('round_missile_defenses').select('region_id').eq('round_id', runde.id),
+          supabase.from('round_scores').select('clan_id, seconds').eq('round_id', runde.id),
         ])
-      : [null, null, null, null]
+      : [null, null, null, null, null]
 
+    rundeId.current = runde?.id ?? null
     setFeil('')
     setTilstand({
       runde,
@@ -71,6 +98,7 @@ export function useRunde(spillerId: string) {
       hendelser: hendelseSvar?.data ?? [],
       status: statusSvar?.data ?? null,
       missilforsvar: (forsvarSvar?.data ?? []).map((rad) => rad.region_id),
+      poeng: Object.fromEntries((poengSvar?.data ?? []).map((rad) => [rad.clan_id, Number(rad.seconds)])),
     })
     setLastet(true)
   }, [spillerId])
@@ -83,11 +111,23 @@ export function useRunde(spillerId: string) {
       .channel('math-of-clans')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rounds' }, () => void hent())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'round_regions' }, ({ new: rad }) => {
-        const omrade = rad as Omradestatus
-        setTilstand((t) => ({ ...t, omrader: { ...t.omrader, [omrade.region_id]: omrade } }))
+        // Hovedadmin får endringer fra alle rom, så bare runden som vises, slipper gjennom
+        const omrade = rad as Omradestatus & { round_id: string }
+        setTilstand((t) => (omrade.round_id === t.runde?.id ? { ...t, omrader: { ...t.omrader, [omrade.region_id]: omrade } } : t))
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'round_scores' }, ({ new: rad }) => {
+        const poeng = rad as { round_id?: string; clan_id?: string; seconds?: number | string }
+        if (!poeng.clan_id || poeng.round_id !== rundeId.current) return
+        const klan = poeng.clan_id
+        setTilstand((t) => ({ ...t, poeng: { ...t.poeng, [klan]: Number(poeng.seconds) } }))
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'round_events' }, ({ new: rad }) => {
+        if (rad.round_id !== rundeId.current) return
         setTilstand((t) => ({ ...t, hendelser: [rad as Hendelse, ...t.hendelser].slice(0, 8) }))
+        if (rad.effect === 'skatt') {
+          void oppdaterStatus()
+          return
+        }
         const effekt = rad as Effekt
         if (effekt.effect) setEffekter((liste) => [...liste, effekt])
         // Kjøp av missilforsvar gir ingen hendelse, så lagkameratenes kjøp fanges opp her eller av den jevnlige hentingen
@@ -99,7 +139,7 @@ export function useRunde(spillerId: string) {
       clearInterval(tidtaker)
       void supabase.removeChannel(kanal)
     }
-  }, [hent, oppdaterForsvar])
+  }, [hent, oppdaterForsvar, oppdaterStatus])
 
   const settStatus = useCallback((status: Spillerstatus) => {
     setTilstand((t) => ({ ...t, status }))
