@@ -10,8 +10,6 @@ type Statistikk = {
   player_id: string
   correct: number
   wrong: number
-  soldiers_earned?: number
-  gold_earned?: number
   regions_captured?: number
   nukes_hit?: number
   soldiers_fortified?: number
@@ -34,13 +32,6 @@ const flertall = (antall: number, en: string, flere: string) => `${antall} ${ant
 const treffprosent = (s: Statistikk) => (s.correct + s.wrong >= MINST_SVAR ? Math.round((100 * s.correct) / (s.correct + s.wrong)) : 0)
 
 const UTMERKELSER: Utmerkelse[] = [
-  {
-    ikon: '🪖',
-    navn: 'Rekrutteringssjef',
-    beskrivelse: 'Flest soldater tjent på oppgaver',
-    verdi: (s) => s.soldiers_earned ?? 0,
-    tekst: (s) => flertall(s.soldiers_earned ?? 0, 'soldat', 'soldater'),
-  },
   {
     ikon: '🏰',
     navn: 'Erobreren',
@@ -76,13 +67,6 @@ const UTMERKELSER: Utmerkelse[] = [
     beskrivelse: 'Flest soldater brukt på å forsterke egne områder',
     verdi: (s) => s.soldiers_fortified ?? 0,
     tekst: (s) => flertall(s.soldiers_fortified ?? 0, 'soldat', 'soldater'),
-  },
-  {
-    ikon: '💰',
-    navn: 'Gullgraveren',
-    beskrivelse: 'Mest gull tjent på oppgaver',
-    verdi: (s) => s.gold_earned ?? 0,
-    tekst: (s) => `${s.gold_earned ?? 0} gull`,
   },
 ]
 

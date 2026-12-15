@@ -52,11 +52,7 @@ create table public.player_stats (
   -- Poeng for riktige svar, vektet etter nivået på oppgaven: 1, 2 eller 3 per riktige svar
   points integer not null default 0,
   cooldown_until timestamptz,
-  -- Tellere til utmerkelsene når runden er over. soldiers og gold over er saldo og går ned når spilleren bruker dem.
-  -- Soldater og gull fra riktige svar. Startsoldatene, kjøpte soldater og skatten teller ikke.
-  soldiers_earned integer not null default 0,
-  gold_earned integer not null default 0,
-  -- Områder spilleren har erobret med et angrep
+  -- Tellere til utmerkelsene når runden er over: områder spilleren har erobret med et angrep
   regions_captured integer not null default 0,
   -- Nukes som traff. Nukes som ble skutt ned av missilforsvar, teller ikke.
   nukes_hit integer not null default 0,
@@ -273,15 +269,13 @@ begin
       v_gold := ceil(v_gold * 1.5);
     end if;
 
-    insert into public.player_stats (round_id, player_id, soldiers, gold, correct, points, soldiers_earned, gold_earned)
-      values (v_task.round_id, p_player, v_soldiers, v_gold, 1, v_task.level, v_soldiers, v_gold)
+    insert into public.player_stats (round_id, player_id, soldiers, gold, correct, points)
+      values (v_task.round_id, p_player, v_soldiers, v_gold, 1, v_task.level)
       on conflict (round_id, player_id) do update set
         soldiers = public.player_stats.soldiers + excluded.soldiers,
         gold = public.player_stats.gold + excluded.gold,
         correct = public.player_stats.correct + 1,
-        points = public.player_stats.points + excluded.points,
-        soldiers_earned = public.player_stats.soldiers_earned + excluded.soldiers_earned,
-        gold_earned = public.player_stats.gold_earned + excluded.gold_earned
+        points = public.player_stats.points + excluded.points
       returning * into v_stats;
   else
     insert into public.player_stats (round_id, player_id, wrong, cooldown_until)
