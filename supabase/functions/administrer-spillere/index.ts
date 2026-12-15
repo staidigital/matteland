@@ -1,4 +1,4 @@
-// Oppretter, endrer og sletter spillere, fordeler klaner og styrer runder. Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
+// Oppretter, endrer og sletter spillere og mapper, fordeler klaner og styrer runder. Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
 // Alt gjelder ett rom: en lærer styrer bare sitt eget, mens hovedadmin kan velge rom og dessuten opprette og slette lærere.
 // Publiseres med --no-verify-jwt, fordi innloggingen sjekkes her i koden.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -56,12 +56,16 @@ async function lagBruker(brukernavn: unknown, passord: unknown, rolle?: 'laerer'
   return { id }
 }
 
-async function opprett(rom: string, brukernavn: unknown, passord: unknown) {
+/** Nye spillere kan legges rett i en mappe. Mappen sjekkes før brukeren lages, så det ikke blir noe å rydde opp. */
+async function opprett(rom: string, brukernavn: unknown, passord: unknown, mappe: unknown) {
+  if (mappe && !(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
   const bruker = await lagBruker(brukernavn, passord)
   if ('feil' in bruker) return bruker.feil
 
   const navn = (brukernavn as string).trim().toLowerCase()
-  const { error } = await admin.from('players').insert({ id: bruker.id, username: navn, room_id: rom })
+  const { error } = await admin
+    .from('players')
+    .insert({ id: bruker.id, username: navn, room_id: rom, folder_id: mappe || null })
   if (error) {
     // Passordraden slettes sammen med brukeren (on delete cascade)
     await admin.auth.admin.deleteUser(bruker.id)
@@ -235,6 +239,90 @@ async function settMed(rom: string, id: unknown, med: unknown) {
   return svar(200, { ok: true })
 }
 
+/** Hindrer at funksjonen endrer mapper i andre rom. */
+async function erMappe(id: unknown, rom: string) {
+  if (typeof id !== 'string') return false
+  const { data } = await admin.from('folders').select('id').eq('id', id).eq('room_id', rom).maybeSingle()
+  return data !== null
+}
+
+/** Gir det trimmede navnet, eller `null` hvis det ikke er gyldig. */
+function mappenavn(navn: unknown) {
+  if (typeof navn !== 'string') return null
+  const trimmet = navn.trim()
+  return trimmet.length >= 1 && trimmet.length <= 40 ? trimmet : null
+}
+
+const FINNES_ALLEREDE = '23505'
+
+async function opprettMappe(rom: string, navn: unknown) {
+  const gyldig = mappenavn(navn)
+  if (!gyldig) return svar(400, { feil: 'Mappenavnet må ha 1–40 tegn.' })
+  const { data, error } = await admin.from('folders').insert({ room_id: rom, name: gyldig }).select('id').single()
+  if (error?.code === FINNES_ALLEREDE) return svar(409, { feil: 'Det finnes allerede en mappe med det navnet.' })
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { id: data.id })
+}
+
+async function endreMappe(rom: string, mappe: unknown, navn: unknown) {
+  const gyldig = mappenavn(navn)
+  if (!gyldig) return svar(400, { feil: 'Mappenavnet må ha 1–40 tegn.' })
+  if (!(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+  const { error } = await admin.from('folders').update({ name: gyldig }).eq('id', mappe as string).eq('room_id', rom)
+  if (error?.code === FINNES_ALLEREDE) return svar(409, { feil: 'Det finnes allerede en mappe med det navnet.' })
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+/** Spillerne i mappen slettes ikke, men havner i «Uten mappe» (on delete set null). */
+async function slettMappe(rom: string, mappe: unknown) {
+  if (!(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+  const { error } = await admin.from('folders').delete().eq('id', mappe as string).eq('room_id', rom)
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+/** Flytter én eller flere spillere til en mappe. Uten mappe (`null`) havner de i «Uten mappe». */
+async function settMappe(rom: string, ider: unknown, mappe: unknown) {
+  if (!Array.isArray(ider) || ider.length === 0 || ider.length > 1000 || ider.some((id) => typeof id !== 'string')) {
+    return svar(400, { feil: 'Velg minst én spiller.' })
+  }
+  if (mappe && !(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+
+  const unike = [...new Set(ider as string[])]
+  const { count, error: tellFeil } = await admin
+    .from('players')
+    .select('id', { count: 'exact', head: true })
+    .eq('room_id', rom)
+    .in('id', unike)
+  if (tellFeil) return svar(500, { feil: tellFeil.message })
+  if (count !== unike.length) return svar(404, { feil: 'Fant ikke spilleren.' })
+
+  const { error } = await admin.from('players').update({ folder_id: mappe || null }).eq('room_id', rom).in('id', unike)
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+/**
+ * Velger alle spillerne i mappen, og bare dem, til neste runde. Uten mappe (`null`) gjelder det spillerne uten mappe.
+ * Gjelder fra neste runde, så det er trygt mens en runde pågår, slik som sett-med.
+ */
+async function velgMappeTilRunde(rom: string, mappe: unknown) {
+  if (mappe && !(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+
+  const med = admin.from('players').update({ in_next_round: true }).eq('room_id', rom)
+  const ute = admin.from('players').update({ in_next_round: false }).eq('room_id', rom)
+  // Mappen er sjekket mot databasen over, så id-en er trygg å sette inn i filteret
+  const [medSvar, uteSvar] = await Promise.all(
+    mappe
+      ? [med.eq('folder_id', mappe as string), ute.or(`folder_id.is.null,folder_id.neq.${mappe}`)]
+      : [med.is('folder_id', null), ute.not('folder_id', 'is', null)],
+  )
+  const feil = medSvar.error ?? uteSvar.error
+  if (feil) return svar(500, { feil: feil.message })
+  return svar(200, { ok: true })
+}
+
 async function startRunde(rom: string, minutter: unknown, temaer: unknown) {
   if (typeof minutter !== 'number' || minutter < 1 || minutter > 180) return svar(400, { feil: 'Ugyldig rundelengde.' })
   // Uten temaer brukes alle, så eldre versjoner av adminsiden fortsatt virker
@@ -306,7 +394,7 @@ Deno.serve(async (req) => {
 
   switch (innhold.handling) {
     case 'opprett':
-      return opprett(rom, innhold.brukernavn, innhold.passord)
+      return opprett(rom, innhold.brukernavn, innhold.passord, innhold.mappe)
     case 'bytt-passord':
       return byttPassord(rom, innhold.id, innhold.passord)
     case 'slett':
@@ -317,6 +405,16 @@ Deno.serve(async (req) => {
       return settKlan(rom, innhold.id, innhold.klan)
     case 'sett-med':
       return settMed(rom, innhold.id, innhold.med)
+    case 'opprett-mappe':
+      return opprettMappe(rom, innhold.navn)
+    case 'endre-mappe':
+      return endreMappe(rom, innhold.mappe, innhold.navn)
+    case 'slett-mappe':
+      return slettMappe(rom, innhold.mappe)
+    case 'sett-mappe':
+      return settMappe(rom, innhold.ider ?? (innhold.id === undefined ? undefined : [innhold.id]), innhold.mappe)
+    case 'velg-mappe-til-runde':
+      return velgMappeTilRunde(rom, innhold.mappe)
     case 'start-runde':
       return startRunde(rom, innhold.minutter, innhold.temaer)
     case 'avslutt-runde':
