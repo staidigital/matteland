@@ -1,0 +1,33 @@
+# Håndhever branching policyen i AGENTS.md: feature-brancher går til dev, og bare dev går til main.
+name: Branch-regler
+
+on:
+  pull_request:
+    branches: [main, dev]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  branch-regler:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sjekk kilde- og målbranch
+        env:
+          KILDE: ${{ github.head_ref }}
+          MAL: ${{ github.base_ref }}
+          KILDE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$MAL" = "main" ]; then
+            if [ "$KILDE" != "dev" ] || [ "$KILDE_REPO" != "$REPO" ]; then
+              echo "::error::Bare dev kan merges inn i main. Denne pull requesten kommer fra $KILDE_REPO:$KILDE. Åpne den mot dev i stedet."
+              exit 1
+            fi
+          elif [ "$MAL" = "dev" ]; then
+            if ! printf '%s' "$KILDE" | grep -Eq '^feature/[0-9]+-[a-z0-9-]+$'; then
+              echo "::error::Feature-brancher skal hete feature/<issue-nummer>-<kort-beskrivelse>, f.eks. feature/15-velg-tema. Fikk: $KILDE"
+              exit 1
+            fi
+          fi
+          echo "$KILDE → $MAL følger branching policyen."
