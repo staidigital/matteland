@@ -8,6 +8,34 @@ npm install
 npm run dev
 ```
 
+## Supabase CLI
+
+Math of Clans bruker Supabase. Edge Functions ligger i `supabase/functions/`, og SQL-filene i `supabase/`.
+
+CLI-en trenger noen verdier som ligger i `supabase/.env`. Den fila er ignorert av git, så lag den fra malen og fyll
+inn verdiene (malen forklarer hvor du finner dem):
+
+```powershell
+Copy-Item supabase\.env.example supabase\.env
+```
+
+Last inn verdiene i terminalen før du bruker CLI-en. De gjelder bare i det vinduet:
+
+```powershell
+Get-Content supabase\.env | Where-Object { $_ -match '^\s*[^#].*=' } | ForEach-Object { $navn, $verdi = $_ -split '=', 2; Set-Item "env:$($navn.Trim())" $verdi.Trim() }
+```
+
+Deretter kan du for eksempel deploye en Edge Function:
+
+```powershell
+npx supabase functions deploy spill
+```
+
+- Edge Functions trenger ingen egne secrets. De bruker bare `SUPABASE_URL` og `SUPABASE_SECRET_KEYS`, som Supabase
+  legger inn selv.
+- SQL-filene i `supabase/` er ikke migreringer, så `supabase db push` tar dem ikke med. Kjør dem i SQL-editoren i
+  Supabase.
+
 ## Struktur
 
 - `/` – forside
