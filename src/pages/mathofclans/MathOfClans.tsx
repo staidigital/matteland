@@ -2,6 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { FunctionsHttpError, type Session } from '@supabase/supabase-js'
 import Spillskjerm, { type Handling } from './Spillskjerm.tsx'
+import Lagoversikt from './Lagoversikt.tsx'
 import { useRunde } from './useRunde.ts'
 import { kanAdministrere, supabase, tilBrukernavn, tilEpost, useSesjon } from './supabase.ts'
 import './mathofclans.css'
@@ -50,7 +51,12 @@ function Innlogget({ sesjon }: { sesjon: Session }) {
 
       {feil && <p className="moc-feil" role="alert">{feil}</p>}
 
-      {lastet && !tilstand.runde && (
+      {/* Mellom rundene: lagene vises når læreren har fordelt klaner og nullstilt forrige runde («Vis lagene») */}
+      {lastet && !tilstand.runde && tilstand.klaner.length > 0 && (
+        <Lagoversikt klaner={tilstand.klaner} spillere={tilstand.spillere} spillerId={sesjon.user.id} />
+      )}
+
+      {lastet && !tilstand.runde && tilstand.klaner.length === 0 && (
         <p className="moc-beskjed">Ingen runde er startet ennå. Vent til læreren starter en runde.</p>
       )}
 

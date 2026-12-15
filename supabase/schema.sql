@@ -10,7 +10,9 @@
 create table public.rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
-  owner_id uuid not null unique references auth.users (id) on delete cascade
+  owner_id uuid not null unique references auth.users (id) on delete cascade,
+  -- Settes av «Vis lagene». rooms er i sanntidspublikasjonen, så spillerne henter de nye lagene når den endres.
+  teams_shown_at timestamptz
 );
 
 -- Rommet kan ikke slettes så lenge det har spillere, ellers ville innloggingene deres blitt liggende igjen
@@ -84,3 +86,35 @@ create policy "Læreren ser passordene i rommet sitt, hovedadmin ser alle"
 revoke all on public.rooms, public.players, public.player_credentials from anon, authenticated;
 grant select on public.rooms, public.players, public.player_credentials to authenticated;
 grant all on public.rooms, public.players, public.player_credentials to service_role;
+
+-- Mapper i rommet, f.eks. én per klasse. En spiller ligger i høyst én mappe, og bare i en mappe i sitt eget rom.
+-- Slettes mappen, blir bare folder_id null (spilleren havner i «Uten mappe»). Krever Postgres 15 eller nyere.
+create table public.folders (
+  id uuid primary key default gen_random_uuid(),
+  room_id uuid not null references public.rooms (id) on delete cascade,
+  name text not null check (name = btrim(name) and length(name) between 1 and 40),
+  created_at timestamptz not null default now(),
+  unique (room_id, id)
+);
+create unique index folders_room_name on public.folders (room_id, lower(name));
+
+alter table public.players add column folder_id uuid;
+alter table public.players
+  add constraint players_folder_fkey foreign key (room_id, folder_id)
+  references public.folders (room_id, id) on delete set null (folder_id);
+create index on public.players (room_id, folder_id);
+
+alter table public.folders enable row level security;
+
+-- Spillerne trenger ikke å se mappene
+create policy "Læreren ser mappene i rommet sitt, hovedadmin ser alle" on public.folders for select to authenticated
+  using (
+    public.is_admin()
+    or exists (select 1 from public.rooms r where r.id = room_id and r.owner_id = auth.uid())
+  );
+
+revoke all on public.folders from anon, authenticated;
+grant select on public.folders to authenticated;
+grant all on public.folders to service_role;
+
+alter publication supabase_realtime add table public.rooms;

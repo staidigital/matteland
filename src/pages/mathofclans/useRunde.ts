@@ -110,6 +110,8 @@ export function useRunde(spillerId: string) {
     const kanal = supabase
       .channel('math-of-clans')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rounds' }, () => void hent())
+      // «Vis lagene» endrer rommet, så alle henter de nye klanene, også når det ikke fantes noen runde å slette
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms' }, () => void hent())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'round_regions' }, ({ new: rad }) => {
         // Hovedadmin får endringer fra alle rom, så bare runden som vises, slipper gjennom
         const omrade = rad as Omradestatus & { round_id: string }
