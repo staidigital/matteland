@@ -323,8 +323,10 @@ async function velgMappeTilRunde(rom: string, mappe: unknown) {
   return svar(200, { ok: true })
 }
 
-async function startRunde(rom: string, minutter: unknown, temaer: unknown) {
+/** `pirater` skrur piratene av eller på for runden (spill-pirater.sql). Uten verdien er de på. */
+async function startRunde(rom: string, minutter: unknown, temaer: unknown, pirater: unknown) {
   if (typeof minutter !== 'number' || minutter < 1 || minutter > 180) return svar(400, { feil: 'Ugyldig rundelengde.' })
+  if (pirater !== undefined && typeof pirater !== 'boolean') return svar(400, { feil: 'Ugyldig valg for pirater.' })
   // Uten temaer brukes alle, så eldre versjoner av adminsiden fortsatt virker
   const valgte = temaer === undefined ? [...TEMAER] : temaer
   if (!Array.isArray(valgte) || valgte.some((t) => !(TEMAER as readonly unknown[]).includes(t))) {
@@ -335,6 +337,7 @@ async function startRunde(rom: string, minutter: unknown, temaer: unknown) {
     p_room: rom,
     p_minutes: Math.round(minutter),
     p_topics: TEMAER.filter((t) => valgte.includes(t)),
+    p_pirates: pirater ?? true,
   })
   if (error) return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
   return svar(200, { ok: true })
@@ -464,7 +467,7 @@ Deno.serve(async (req) => {
     case 'vis-lagene':
       return visLagene(rom)
     case 'start-runde':
-      return startRunde(rom, innhold.minutter, innhold.temaer)
+      return startRunde(rom, innhold.minutter, innhold.temaer, innhold.pirater)
     case 'avslutt-runde':
       return avsluttRunde(rom)
     case 'saboter':

@@ -18,6 +18,8 @@ create table public.regions (
   defense numeric not null default 1,
   start_defenders integer not null default 0,
   locked boolean not null default false,
+  -- Kystområde: minst én kant ligger på øyas omriss (scripts/lag-kart.mjs). Der kan pirater gå i land.
+  coastal boolean not null default false,
   start_order integer unique,
   neighbors text[] not null default '{}'
 );
@@ -29,7 +31,9 @@ create table public.rounds (
   started_at timestamptz not null default now(),
   ends_at timestamptz not null,
   -- Temaene oppgavene trekkes fra. Null betyr alle.
-  topics text[]
+  topics text[],
+  -- Om pirater kan gå i land i runden. Læreren velger når runden startes.
+  pirates boolean not null default true
 );
 
 create table public.round_regions (
@@ -39,6 +43,8 @@ create table public.round_regions (
   defenders integer not null,
   -- Når klanen tok området. Brukes til kontrollpoengene.
   owned_since timestamptz not null default now(),
+  -- Når piratene tok området, eller null når de ikke holder det. Klokka for spredningen starter her.
+  pirates_since timestamptz,
   primary key (round_id, region_id)
 );
 
@@ -83,6 +89,8 @@ create table public.round_events (
   region_id text,
   -- Klanen hendelsen gjelder, så klientene kan vise animasjonen over alle områdene til klanen
   clan_id uuid references public.clans (id) on delete set null,
+  -- Området piratene kom fra når de sprer seg over land. Null når de kommer fra havet.
+  source_region_id text,
   created_at timestamptz not null default now()
 );
 create index on public.round_events (round_id, created_at desc);
@@ -159,8 +167,13 @@ as $$
 $$;
 
 -- Starter en ny runde i rommet. Forrige runde i rommet slettes. Andre rom berøres ikke.
--- p_topics er temaene oppgavene skal trekkes fra. Null betyr alle.
-create function public.moc_start_round(p_room uuid, p_minutes integer, p_topics text[] default null)
+-- p_topics er temaene oppgavene skal trekkes fra. Null betyr alle. p_pirates skrur piratene av eller på for runden.
+create function public.moc_start_round(
+  p_room uuid,
+  p_minutes integer,
+  p_topics text[] default null,
+  p_pirates boolean default true
+)
 returns uuid
 language plpgsql
 set search_path = ''
@@ -193,8 +206,8 @@ begin
   end if;
 
   delete from public.rounds where room_id = p_room;
-  insert into public.rounds (room_id, ends_at, topics)
-    values (p_room, now() + make_interval(mins => p_minutes), p_topics)
+  insert into public.rounds (room_id, ends_at, topics, pirates)
+    values (p_room, now() + make_interval(mins => p_minutes), p_topics, coalesce(p_pirates, true))
     returning id into v_round;
 
   insert into public.round_regions (round_id, region_id, defenders)
@@ -342,6 +355,7 @@ end;
 $$;
 
 -- Angriper et område med egne soldater. Terrengbonusen gjør at forsvarerne teller mer.
+-- Klanen som tar et pirat-område, jager piratene og får en liten gull-belønning (se pirater nederst).
 create function public.moc_attack(p_player uuid, p_region text, p_soldiers integer)
 returns jsonb
 language plpgsql
@@ -357,6 +371,7 @@ declare
   v_stats public.player_stats;
   v_strength integer;
   v_captured boolean;
+  v_reward integer;
 begin
   v_round := public.moc_active_round(p_player);
   if v_round is null then
@@ -368,7 +383,6 @@ begin
   if v_clan is null then
     raise exception 'Du er ikke med i en klan.' using errcode = 'P0001';
   end if;
-  -- Læreren kan sende en storm over klanen (spill-sabotasje.sql)
   if public.moc_in_storm(v_round, v_clan) then
     raise exception 'Stormen hindrer klanen din i å angripe. Vent til den har lagt seg.' using errcode = 'P0001';
   end if;
@@ -405,22 +419,49 @@ begin
   v_strength := ceil(v_target.defenders * v_region.defense);
   v_captured := p_soldiers > v_strength;
   if v_captured then
-    update public.round_regions set clan_id = v_clan, defenders = p_soldiers - v_strength
+    update public.round_regions set clan_id = v_clan, defenders = p_soldiers - v_strength, pirates_since = null
       where round_id = v_round and region_id = p_region;
+
+    if v_target.pirates_since is not null then
+      -- Belønningen deles likt på medlemmene og rundes opp, som skatten
+      select reward into v_reward from public.moc_pirate_settings();
+      with medlemmer as (
+        select s.player_id, count(*) over () as antall
+          from public.player_stats s join public.players p on p.id = s.player_id
+          where s.round_id = v_round and p.clan_id = v_clan
+      )
+      update public.player_stats s set gold = s.gold + ceil(v_reward::numeric / m.antall)::integer
+        from medlemmer m
+        where s.round_id = v_round and s.player_id = m.player_id;
+      insert into public.round_events (round_id, message, effect, region_id, clan_id)
+        values (
+          v_round,
+          v_clan_name || ' jaget piratene fra ' || v_region.name || ' og fant ' || v_reward || ' gull! (' || v_username || ')',
+          'pirater_jaget',
+          p_region,
+          v_clan
+        );
+    else
+      insert into public.round_events (round_id, message)
+        values (v_round, v_clan_name || ' erobret ' || v_region.name || ' (' || v_username || ')');
+    end if;
+
     update public.player_stats set regions_captured = regions_captured + 1
       where round_id = v_round and player_id = p_player
       returning * into v_stats;
-    insert into public.round_events (round_id, message)
-      values (v_round, v_clan_name || ' erobret ' || v_region.name || ' (' || v_username || ')');
   else
     update public.round_regions
       set defenders = greatest(defenders - floor(p_soldiers / v_region.defense)::integer, 0)
       where round_id = v_round and region_id = p_region;
     insert into public.round_events (round_id, message)
-      values (v_round, v_clan_name || ' angrep ' || v_region.name || ', men forsvaret holdt');
+      values (
+        v_round,
+        v_clan_name || ' angrep ' || v_region.name
+          || case when v_target.pirates_since is not null then ', men piratene holdt stand' else ', men forsvaret holdt' end
+      );
   end if;
 
-  return jsonb_build_object('erobret', v_captured, 'status', to_jsonb(v_stats));
+  return jsonb_build_object('erobret', v_captured, 'pirater', v_captured and v_target.pirates_since is not null, 'status', to_jsonb(v_stats));
 end;
 $$;
 
@@ -464,14 +505,14 @@ $$;
 
 -- Funksjonene stoler på spiller-id-en de får, så bare Edge Functions får kalle dem
 revoke execute on function
-  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
+  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[], boolean), public.moc_end_round(uuid),
   public.moc_show_teams(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
 from public, anon, authenticated;
 
 grant execute on function
-  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[]), public.moc_end_round(uuid),
+  public.moc_active_round(uuid), public.moc_start_round(uuid, integer, text[], boolean), public.moc_end_round(uuid),
   public.moc_show_teams(uuid),
   public.moc_answer(uuid, uuid, boolean), public.moc_attack(uuid, text, integer),
   public.moc_fortify(uuid, text, integer)
@@ -548,7 +589,7 @@ end;
 $$;
 
 -- Nuker et område for 150 gull. Rekker over hele kartet, men et missilforsvar skyter den ned og brukes opp.
--- Et treff gjør området nøytralt uten tropper, og naboområdene mister halvparten av troppene.
+-- Et treff gjør området nøytralt uten tropper, og naboområdene mister halvparten av troppene. Fjerner også pirater.
 create function public.moc_nuke(p_player uuid, p_region text)
 returns jsonb
 language plpgsql
@@ -611,7 +652,7 @@ begin
     insert into public.round_events (round_id, message, effect, region_id)
       values (v_round, v_clan_name || ' sendte en nuke mot ' || v_region_name || ', men den ble skutt ned!', 'nuke_intercepted', p_region);
   else
-    update public.round_regions set clan_id = null, defenders = 0
+    update public.round_regions set clan_id = null, defenders = 0, pirates_since = null
       where round_id = v_round and region_id = p_region;
     -- Gjelder alle naboene, også dem klanen som sendte nuken selv eier
     update public.round_regions set defenders = floor(defenders * 0.5)::integer
@@ -620,7 +661,13 @@ begin
       where round_id = v_round and player_id = p_player
       returning * into v_stats;
     insert into public.round_events (round_id, message, effect, region_id)
-      values (v_round, v_clan_name || ' nuket ' || v_region_name || ' (' || v_username || '). Naboene mistet halvparten av troppene.', 'nuke_hit', p_region);
+      values (
+        v_round,
+        v_clan_name || ' nuket ' || v_region_name || ' (' || v_username || '). Naboene mistet halvparten av troppene.'
+          || case when v_target.pirates_since is not null then ' Piratene er borte.' else '' end,
+        'nuke_hit',
+        p_region
+      );
   end if;
 
   return jsonb_build_object('avskutt', v_intercepted, 'status', to_jsonb(v_stats));
@@ -1081,3 +1128,248 @@ grant execute on function
   public.moc_sabotage_supplies(uuid, uuid), public.moc_sabotage_earthquake(uuid, text),
   public.moc_sabotage_storm(uuid, uuid, integer)
 to service_role;
+
+-- Pirater: av og til går pirater i land på et tilfeldig kystområde og tar det, uansett hvem som eier det, hvor mange
+-- forsvarere som står der og om området har missilforsvar. Klanene kan ta området tilbake med et vanlig angrep og får
+-- en liten gull-belønning (moc_attack). Pirater som ikke blir jaget, sprer seg sakte til naboområdene.
+-- Hvert angrep varsles 5 sekunder før det skjer (round_events.effect = 'pirater_varsel'), så klientene kan vise en
+-- nedtelling. pg_cron starter bare jobber hvert minutt, og et varsel synes ikke før transaksjonen er ferdig. Derfor
+-- legger moc-pirater inn varselet, mens moc-pirater-land, som starter samtidig, venter og lar piratene gå i land.
+
+-- Piratangrep som er varslet, men ikke gjennomført ennå. Bare for serveren: varselet ligger i round_events.
+create table public.round_pirate_landings (
+  round_id uuid not null,
+  region_id text not null,
+  source_region_id text,
+  lands_at timestamptz not null,
+  primary key (round_id, region_id),
+  foreign key (round_id, region_id) references public.round_regions (round_id, region_id) on delete cascade
+);
+
+alter table public.round_pirate_landings enable row level security;
+revoke all on public.round_pirate_landings from anon, authenticated;
+grant all on public.round_pirate_landings to service_role;
+
+-- Tallene for piratene
+create function public.moc_pirate_settings()
+returns table (
+  -- Ingen pirater de første og de siste minuttene av runden
+  quiet_start interval,
+  quiet_end interval,
+  -- Sjansen for et nytt angrep fra havet hvert minutt. 0,2 gir i snitt ett angrep hvert 5. minutt.
+  chance numeric,
+  -- Hvor lenge piratene holder et område før de rykker fram til et naboområde
+  spread_after interval,
+  -- Nedtellingen før piratene går i land
+  countdown interval,
+  -- Gull til klanen som jager piratene, delt på medlemmene
+  reward integer
+)
+language sql
+immutable
+set search_path = ''
+as $$
+  select interval '3 minutes', interval '2 minutes', 0.2, interval '3 minutes', interval '5 seconds', 10
+$$;
+
+-- Antall piratforsvarere når piratene tar et område. Litt flere enn det som stod der, men minst tre firedeler av
+-- et vanlig klanområde i runden og høyst det dobbelte, så det koster noe å ta det tilbake, men ikke er umulig.
+create function public.moc_pirate_defenders(p_round uuid, p_defenders integer)
+returns integer
+language sql
+stable
+set search_path = ''
+as $$
+  select greatest(
+    15,
+    ceil(coalesce(snitt, 0) * 0.75)::integer,
+    least(ceil(p_defenders * 1.25)::integer + 5, ceil(coalesce(snitt, 0) * 2)::integer)
+  )
+  from (
+    select avg(defenders) as snitt from public.round_regions where round_id = p_round and clan_id is not null
+  ) s
+$$;
+
+-- Lar piratene gå i land der nedtellingen er ute. Bruker clock_timestamp(), fordi moc-pirater-land venter i samme
+-- transaksjon før den kaller denne, og now() da er tidspunktet jobben startet.
+create function public.moc_pirates_land_due()
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_landing public.round_pirate_landings;
+  v_defenders integer;
+  v_pirates_since timestamptz;
+  v_region_name text;
+  v_source_name text;
+  v_now timestamptz;
+begin
+  for v_landing in
+    delete from public.round_pirate_landings where lands_at <= clock_timestamp() returning *
+  loop
+    -- Runden kan ha sluttet under nedtellingen
+    continue when not exists (
+      select 1 from public.rounds where id = v_landing.round_id and ends_at > clock_timestamp()
+    );
+
+    -- Låser områdene i fast rekkefølge, som moc_nuke, så de ikke venter på hverandre for alltid
+    perform 1 from public.round_regions
+      where round_id = v_landing.round_id
+        and (region_id = v_landing.region_id or region_id = v_landing.source_region_id)
+      order by region_id
+      for update;
+
+    select name into v_region_name from public.regions where id = v_landing.region_id;
+    v_now := clock_timestamp();
+
+    if v_landing.source_region_id is not null then
+      select g.name, rr.pirates_since into v_source_name, v_pirates_since
+        from public.round_regions rr join public.regions g on g.id = rr.region_id
+        where rr.round_id = v_landing.round_id and rr.region_id = v_landing.source_region_id;
+      -- Klanene rakk å jage piratene under nedtellingen
+      if v_pirates_since is null then
+        insert into public.round_events (round_id, message, created_at)
+          values (v_landing.round_id, 'Piratene ble jaget fra ' || v_source_name || ' før de rakk å rykke fram.', v_now);
+        continue;
+      end if;
+    end if;
+
+    select public.moc_pirate_defenders(v_landing.round_id, defenders) into v_defenders
+      from public.round_regions where round_id = v_landing.round_id and region_id = v_landing.region_id;
+
+    -- Triggerne gir den forrige eieren kontrollpoengene og fjerner missilforsvaret
+    update public.round_regions set clan_id = null, defenders = v_defenders, pirates_since = v_now
+      where round_id = v_landing.round_id and region_id = v_landing.region_id;
+
+    if v_landing.source_region_id is null then
+      insert into public.round_events (round_id, message, effect, region_id, created_at)
+        values (v_landing.round_id, 'Pirater har gått i land på ' || v_region_name || '!', 'pirater', v_landing.region_id, v_now);
+    else
+      -- Klokka starter på nytt for begge områdene
+      update public.round_regions set pirates_since = v_now
+        where round_id = v_landing.round_id and region_id = v_landing.source_region_id;
+      insert into public.round_events (round_id, message, effect, region_id, source_region_id, created_at)
+        values (
+          v_landing.round_id,
+          'Piratene rykker fram fra ' || v_source_name || ' til ' || v_region_name || '!',
+          'pirater',
+          v_landing.region_id,
+          v_landing.source_region_id,
+          v_now
+        );
+    end if;
+  end loop;
+end;
+$$;
+
+-- Jobben moc-pirater, hvert minutt: varsler nye piratangrep. Høyst ett varsel per runde hvert minutt, og
+-- spredning går foran nye angrep fra havet.
+create function public.moc_pirates_warn()
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_settings record;
+  v_round uuid;
+  v_source text;
+  v_target text;
+  v_source_name text;
+  v_target_name text;
+begin
+  select * into v_settings from public.moc_pirate_settings();
+
+  -- Landinger som ikke ble gjennomført av moc-pirater-land
+  perform public.moc_pirates_land_due();
+
+  for v_round in
+    select id from public.rounds
+      where pirates
+        and started_at < now() - v_settings.quiet_start
+        and ends_at > now() + v_settings.quiet_end
+        and not exists (select 1 from public.round_pirate_landings l where l.round_id = rounds.id)
+  loop
+    v_source := null;
+    v_target := null;
+
+    -- Piratene som har holdt et område lengst, rykker fram til et tilfeldig naboområde de ikke holder
+    select rr.region_id, n.region_id into v_source, v_target
+      from public.round_regions rr
+      join public.regions g on g.id = rr.region_id
+      join public.round_regions n on n.round_id = rr.round_id and n.region_id = any (g.neighbors)
+      where rr.round_id = v_round
+        and rr.pirates_since <= now() - v_settings.spread_after
+        and n.pirates_since is null
+      order by rr.pirates_since, random()
+      limit 1;
+
+    -- Ellers kommer det av og til nye pirater fra havet
+    if v_target is null and random() < v_settings.chance then
+      select rr.region_id into v_target
+        from public.round_regions rr join public.regions g on g.id = rr.region_id
+        where rr.round_id = v_round and g.coastal and not g.locked and rr.pirates_since is null
+        order by random()
+        limit 1;
+    end if;
+
+    continue when v_target is null;
+
+    insert into public.round_pirate_landings (round_id, region_id, source_region_id, lands_at)
+      values (v_round, v_target, v_source, clock_timestamp() + v_settings.countdown);
+
+    select name into v_target_name from public.regions where id = v_target;
+    if v_source is null then
+      insert into public.round_events (round_id, message, effect, region_id)
+        values (v_round, 'Piratangrep! Et piratskip styrer mot ' || v_target_name || '.', 'pirater_varsel', v_target);
+    else
+      select name into v_source_name from public.regions where id = v_source;
+      insert into public.round_events (round_id, message, effect, region_id, source_region_id)
+        values (
+          v_round,
+          'Piratangrep! Piratene i ' || v_source_name || ' gjør seg klare til å rykke fram mot ' || v_target_name || '.',
+          'pirater_varsel',
+          v_target,
+          v_source
+        );
+    end if;
+  end loop;
+end;
+$$;
+
+-- Jobben moc-pirater-land, hvert minutt: venter på varslene fra moc-pirater, som starter samtidig, og lar piratene gå
+-- i land når nedtellingen er ute. Avslutter med en gang landingen er gjort, så områdene ikke holdes låst.
+create function public.moc_pirates_land()
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_next timestamptz;
+begin
+  -- Gir moc-pirater tid til å bli ferdig
+  perform pg_sleep(2);
+  select min(lands_at) into v_next from public.round_pirate_landings;
+  if v_next is null or v_next > clock_timestamp() + interval '15 seconds' then
+    return;
+  end if;
+  perform pg_sleep(greatest(extract(epoch from v_next - clock_timestamp()), 0));
+  perform public.moc_pirates_land_due();
+end;
+$$;
+
+-- Bare Edge Functions og pg_cron får kalle funksjonene
+revoke execute on function
+  public.moc_pirate_settings(),
+  public.moc_pirate_defenders(uuid, integer), public.moc_pirates_land_due(), public.moc_pirates_warn(),
+  public.moc_pirates_land()
+from public, anon, authenticated;
+
+grant execute on function
+  public.moc_pirate_settings(),
+  public.moc_pirate_defenders(uuid, integer), public.moc_pirates_land_due(), public.moc_pirates_warn(),
+  public.moc_pirates_land()
+to service_role;
+
+select cron.schedule('moc-pirater', '* * * * *', 'select public.moc_pirates_warn()');
+select cron.schedule('moc-pirater-land', '* * * * *', 'select public.moc_pirates_land()');

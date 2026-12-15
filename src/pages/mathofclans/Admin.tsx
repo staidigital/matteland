@@ -311,6 +311,7 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
   const [klaner, setKlaner] = useState<Klan[]>([])
   const [runde, setRunde] = useState<Runde | null>(null)
   const [minutter, setMinutter] = useState('15')
+  const [pirater, setPirater] = useState(true)
   const [klanstorrelse, setKlanstorrelse] = useState('4')
   const [fordeling, setFordeling] = useState<'balansert' | 'tilfeldig'>('balansert')
   const [styrker, setStyrker] = useState<Map<string, Styrke>>(new Map())
@@ -779,6 +780,10 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                   ))}
                 </select>
               </label>
+              <label className="moc-admin-pirater" title="Av og til går pirater i land og tar et tilfeldig kystområde">
+                <input type="checkbox" checked={pirater} onChange={(e) => setPirater(e.target.checked)} />
+                Pirater
+              </label>
               <button
                 type="button"
                 className="moc-knapp"
@@ -788,6 +793,7 @@ function Spilleradministrasjon({ rom, romnavn, meldEndring }: Spilleradministras
                     handling: 'start-runde',
                     minutter: Number(minutter),
                     temaer: alleTemaer.filter((t) => valgteTemaer.includes(t)),
+                    pirater,
                   })
                 }
               >

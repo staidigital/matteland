@@ -4,19 +4,40 @@ import { supabase } from './supabase.ts'
 export type Runde = { id: string; started_at: string; ends_at: string }
 export type Klan = { id: string; name: string; color: string }
 export type Spiller = { id: string; username: string; clan_id: string | null }
-export type Omradestatus = { region_id: string; clan_id: string | null; defenders: number; owned_since: string }
+export type Omradestatus = {
+  region_id: string
+  clan_id: string | null
+  defenders: number
+  owned_since: string
+  /** Når piratene tok området, eller `null` når de ikke holder det (spill-pirater.sql). */
+  pirates_since: string | null
+}
 export type Hendelse = { id: string; message: string; created_at: string }
 /**
  * En animasjon som skal vises på kartet. Kommer bare via sanntid, så gamle hendelser spilles ikke av på nytt.
  * Nuker og jordskjelv treffer ett område (region_id). Storm og forsyninger treffer alle områdene til en klan (clan_id).
+ * Piratene varsles 5 sekunder før de går i land (pirater_varsel), og kommer fra havet eller fra source_region_id.
  */
 export type Effekt = {
   id: string
-  effect: 'nuke_hit' | 'nuke_intercepted' | 'jordskjelv' | 'storm' | 'forsyninger'
+  effect: 'nuke_hit' | 'nuke_intercepted' | 'jordskjelv' | 'storm' | 'forsyninger' | 'pirater_varsel' | 'pirater' | 'pirater_jaget'
   region_id: string | null
   clan_id: string | null
+  /** Området piratene rykker fram fra. `null` når de kommer fra havet. */
+  source_region_id?: string | null
+  /** Når klienten fikk hendelsen (Date.now()). Nedtellingen før piratangrepet regnes herfra, ikke fra serverens klokke. */
+  mottatt: number
 }
-const KARTEFFEKTER = new Set<string>(['nuke_hit', 'nuke_intercepted', 'jordskjelv', 'storm', 'forsyninger'])
+const KARTEFFEKTER = new Set<string>([
+  'nuke_hit',
+  'nuke_intercepted',
+  'jordskjelv',
+  'storm',
+  'forsyninger',
+  'pirater_varsel',
+  'pirater',
+  'pirater_jaget',
+])
 /** En tidsbegrenset effekt på en klan, lagt på av læreren (spill-sabotasje.sql). Virker til `until`. */
 export type Klaneffekt = { id: string; clan_id: string; kind: 'storm'; until: string }
 export type Spillerstatus = {
@@ -106,7 +127,7 @@ export function useRunde(spillerId: string) {
     const runde = rundeSvar.data
     const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar, poengSvar, storrelseSvar, effektSvar] = runde
       ? await Promise.all([
-          supabase.from('round_regions').select('region_id, clan_id, defenders, owned_since').eq('round_id', runde.id),
+          supabase.from('round_regions').select('region_id, clan_id, defenders, owned_since, pirates_since').eq('round_id', runde.id),
           supabase.from('round_events').select('id, message, created_at').eq('round_id', runde.id).order('created_at', { ascending: false }).limit(8),
           supabase.from('player_stats').select('soldiers, gold, correct, wrong, cooldown_until').eq('round_id', runde.id).eq('player_id', spillerId).maybeSingle(),
           supabase.from('round_missile_defenses').select('region_id').eq('round_id', runde.id),
@@ -163,10 +184,17 @@ export function useRunde(spillerId: string) {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'round_events' }, ({ new: rad }) => {
         if (rad.round_id !== rundeId.current) return
         setTilstand((t) => ({ ...t, hendelser: [rad as Hendelse, ...t.hendelser].slice(0, 8) }))
-        // Skatten og forsyningene legges til av serveren, så soldatene og gullet hentes på nytt
-        if (rad.effect === 'skatt' || rad.effect === 'forsyninger') void oppdaterStatus()
+        // Skatten, forsyningene og belønningen for å jage pirater legges til av serveren, så soldatene og gullet hentes på nytt
+        if (rad.effect === 'skatt' || rad.effect === 'forsyninger' || rad.effect === 'pirater_jaget') void oppdaterStatus()
         if (rad.effect === 'skatt') return
-        if (KARTEFFEKTER.has(rad.effect)) setEffekter((liste) => [...liste, rad as Effekt])
+        if (KARTEFFEKTER.has(rad.effect)) {
+          const effekt = { ...(rad as Omit<Effekt, 'mottatt'>), mottatt: Date.now() }
+          setEffekter((liste) => [
+            // Varselet er over når piratene har gått i land
+            ...liste.filter((e) => !(effekt.effect === 'pirater' && e.effect === 'pirater_varsel' && e.region_id === effekt.region_id)),
+            effekt,
+          ])
+        }
         // Kjøp av missilforsvar gir ingen hendelse, så lagkameratenes kjøp fanges opp her eller av den jevnlige hentingen
         void oppdaterForsvar()
       })
