@@ -1111,3 +1111,157 @@
   border: 0;
   cursor: pointer;
 }
+
+/* Mapper i spillerlista, f.eks. én per klasse */
+.moc-mappe-forklaring {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.moc-admin-mappevalg {
+  margin-bottom: 16px;
+}
+
+.moc-mappeverktoy {
+  margin-top: 24px;
+
+  label {
+    font-weight: 600;
+    font-size: 0.95rem;
+    gap: 6px;
+  }
+}
+
+.moc-mappeverktoy select,
+.moc-flytt select {
+  min-height: 44px;
+  padding: 8px;
+  font: inherit;
+  font-weight: 400;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.moc-flytt-hjelp {
+  margin: 12px 0 0;
+}
+
+.moc-mappe {
+  margin-top: 16px;
+  padding: 0 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.moc-mappe summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.moc-mappe summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Pil som peker ned når mappen er åpen */
+.moc-mappe summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1em;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+
+.moc-mappe[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.moc-mappe-navn {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.moc-mappe-antall {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.moc-mappe-valg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+.moc-mappe-valg:empty {
+  display: none;
+}
+
+.moc-mappe .moc-spillere {
+  margin: 0;
+}
+
+.moc-mappe .moc-spillere li:last-child {
+  border-bottom: 0;
+}
+
+.moc-mappe-tom {
+  margin: 0;
+  padding: 0 0 16px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.moc-spillere li.moc-spiller-merket {
+  box-shadow: inset 4px 0 0 var(--r1);
+  padding-left: 12px;
+}
+
+/* Linja for å flytte merkede spillere blir stående nederst i vinduet mens lista rulles */
+.moc-flytt {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: var(--card);
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+
+  > span {
+    align-self: center;
+    margin-right: auto;
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 0.95rem;
+  }
+
+  .moc-knapp {
+    margin: 0;
+    padding: 0 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moc-mappe summary::before {
+    transition: none;
+  }
+}
