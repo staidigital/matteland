@@ -26,10 +26,17 @@ feature/14-sabotasje ───────────────┘
 - En feature-branch merges bare inn i `dev`, aldri direkte inn i `main`. Åpne pull requesten mot `dev`.
 - Bare `dev` kan merges inn i `main`, og bare når alle checks på pull requesten har passert.
 - Ingen direkte push eller force-push til `main`. `main` og `dev` kan ikke slettes.
-- Henvis til issuen i pull requesten (`#15`). Nøkkelord som `Closes #15` lukker bare issuen når pull requesten går mot
-  `main`, så lukk issuen selv når endringen er merget inn i `dev`.
+- Henvis til issuen i pull requesten (`#15`).
 - Slett feature-branchen når den er merget.
-- Agenter oppretter pull requester, men merger dem ikke uten at brukeren ber om det.
+
+### Pull requester og issues for agenter
+
+- **Ikke opprett pull requester automatisk.** Brukeren vil se gjennom koden selv før det lages en pull request. Når en
+  endring er ferdig, foreslår agenten å åpne en pull request, men oppretter den bare når brukeren ber om det.
+- Agenter merger ikke pull requester uten at brukeren ber om det.
+- **Sett issuen til ferdig når pull requesten er merget inn i `dev`.** Nøkkelord som `Closes #15` lukker bare issuen
+  når pull requesten går mot `main`, så agenten lukker issuen selv (som fullført) så snart pull requesten er merget inn
+  i `dev`, og setter status til «Done» hvis issuen ligger i et prosjektbrett.
 
 ### Slik håndheves det på GitHub
 
