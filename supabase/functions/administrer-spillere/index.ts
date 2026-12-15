@@ -1,4 +1,5 @@
-// Oppretter, endrer og sletter spillere og mapper, fordeler klaner, styrer runder og griper inn i dem (sabotasje). Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
+// Oppretter, endrer og sletter spillere og mapper, fordeler klaner, styrer runder og griper inn i dem (sabotasje), og
+// starter demorunder med boter. Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
 // Alt gjelder ett rom: en lærer styrer bare sitt eget, mens hovedadmin kan velge rom og dessuten opprette og slette lærere.
 // Publiseres med --no-verify-jwt, fordi innloggingen sjekkes her i koden.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -142,6 +143,10 @@ async function slett(rom: string, id: unknown) {
 async function slettLaerer(rom: unknown) {
   const laerer = await finnLaerer(rom)
   if (!laerer) return svar(404, { feil: 'Fant ikke læreren.' })
+
+  // Demorommet har boter uten innlogging, og ville ellers hindret at rommet slettes
+  const { error: demoFeil } = await admin.rpc('moc_stop_demo', { p_room: rom })
+  if (demoFeil) return svar(500, { feil: demoFeil.message })
 
   const { data: spillere, error } = await admin.from('players').select('id').eq('room_id', rom as string)
   if (error) return svar(500, { feil: error.message })
@@ -323,24 +328,81 @@ async function velgMappeTilRunde(rom: string, mappe: unknown) {
   return svar(200, { ok: true })
 }
 
+/** Sjekker temaene læreren valgte, og gir dem i fast rekkefølge. Uten temaer brukes alle. */
+function sjekkTemaer(temaer: unknown): { temaer: string[] } | { feil: Response } {
+  const valgte = temaer === undefined ? [...TEMAER] : temaer
+  if (!Array.isArray(valgte) || valgte.some((t) => !(TEMAER as readonly unknown[]).includes(t))) {
+    return { feil: svar(400, { feil: 'Ukjent tema.' }) }
+  }
+  if (valgte.length === 0) return { feil: svar(400, { feil: 'Velg minst ett tema.' }) }
+  return { temaer: TEMAER.filter((t) => valgte.includes(t)) }
+}
+
 /** `pirater` skrur piratene av eller på for runden (spill-pirater.sql). Uten verdien er de på. */
 async function startRunde(rom: string, minutter: unknown, temaer: unknown, pirater: unknown) {
   if (typeof minutter !== 'number' || minutter < 1 || minutter > 180) return svar(400, { feil: 'Ugyldig rundelengde.' })
   if (pirater !== undefined && typeof pirater !== 'boolean') return svar(400, { feil: 'Ugyldig valg for pirater.' })
   // Uten temaer brukes alle, så eldre versjoner av adminsiden fortsatt virker
-  const valgte = temaer === undefined ? [...TEMAER] : temaer
-  if (!Array.isArray(valgte) || valgte.some((t) => !(TEMAER as readonly unknown[]).includes(t))) {
-    return svar(400, { feil: 'Ukjent tema.' })
-  }
-  if (valgte.length === 0) return svar(400, { feil: 'Velg minst ett tema.' })
+  const valgte = sjekkTemaer(temaer)
+  if ('feil' in valgte) return valgte.feil
   const { error } = await admin.rpc('moc_start_round', {
     p_room: rom,
     p_minutes: Math.round(minutter),
-    p_topics: TEMAER.filter((t) => valgte.includes(t)),
+    p_topics: valgte.temaer,
     p_pirates: pirater ?? true,
   })
   if (error) return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
   return svar(200, { ok: true })
+}
+
+type Demovalg = {
+  boter: unknown
+  klaner: unknown
+  minutter: unknown
+  tempo: unknown
+  skjev: unknown
+  temaer: unknown
+  pirater: unknown
+}
+
+const erHeltall = (verdi: unknown): verdi is number => typeof verdi === 'number' && Number.isInteger(verdi)
+
+/**
+ * Bare for hovedadmin. Starter en demorunde i demorommet til rommet (spill-demo.sql). Botene spiller av seg selv, og blander seg aldri med
+ * spillerne i rommet. En demo som allerede finnes, erstattes. Databasen sjekker grensene for tallene.
+ */
+async function startDemo(rom: string, valg: Demovalg) {
+  const { boter, klaner, minutter, tempo, skjev, temaer, pirater } = valg
+  if (!erHeltall(boter) || !erHeltall(klaner) || !erHeltall(minutter) || !erHeltall(tempo)) {
+    return svar(400, { feil: 'Ugyldige innstillinger for demorunden.' })
+  }
+  if (skjev !== undefined && typeof skjev !== 'boolean') return svar(400, { feil: 'Ugyldig valg for skjev kamp.' })
+  if (pirater !== undefined && typeof pirater !== 'boolean') return svar(400, { feil: 'Ugyldig valg for pirater.' })
+  const valgte = sjekkTemaer(temaer)
+  if ('feil' in valgte) return valgte.feil
+  const { error } = await admin.rpc('moc_start_demo', {
+    p_room: rom,
+    p_bots: boter,
+    p_clans: klaner,
+    p_minutes: minutter,
+    p_tempo: tempo,
+    p_skewed: skjev ?? false,
+    p_topics: valgte.temaer,
+    p_pirates: pirater ?? true,
+  })
+  return rpcSvar(null, error)
+}
+
+/** Sletter demorommet med botene, klanene og runden. Gjør ingenting når det ikke finnes noen demo. */
+async function slettDemo(rom: string) {
+  const { error } = await admin.rpc('moc_stop_demo', { p_room: rom })
+  return rpcSvar(null, error)
+}
+
+/** Demorommet til rommet, eller `null` når rommet ikke har noen demo. */
+async function finnDemorom(rom: string) {
+  const { data } = await admin.from('rooms').select('id').eq('demo_of', rom).maybeSingle()
+  return (data?.id as string | undefined) ?? null
 }
 
 /**
@@ -396,10 +458,11 @@ async function saboter(rom: string, inngrep: unknown, klan: unknown, omrade: unk
 }
 
 const LAERERHANDLINGER = ['opprett-laerer', 'bytt-laererpassord', 'slett-laerer']
+const DEMOHANDLINGER = ['start-demo', 'slett-demo']
 
-/** En lærer får alltid sitt eget rom. Hovedadmin kan velge et annet, og får ellers sitt eget. */
+/** En lærer får alltid sitt eget rom. Hovedadmin kan velge et annet, og får ellers sitt eget. Aldri et demorom. */
 async function finnRom(bruker: string, hovedadmin: boolean, onsket: unknown) {
-  const sporring = admin.from('rooms').select('id')
+  const sporring = admin.from('rooms').select('id').is('demo_of', null)
   const { data } =
     hovedadmin && typeof onsket === 'string'
       ? await sporring.eq('id', onsket).maybeSingle()
@@ -438,8 +501,27 @@ Deno.serve(async (req) => {
       return slettLaerer(innhold.rom)
   }
 
+  // Demorunder (spill-demo.sql) er bare for hovedadmin
+  if ((innhold.demo === true || DEMOHANDLINGER.includes(innhold.handling as string)) && !hovedadmin) {
+    return svar(403, { feil: 'Bare hovedadmin kan kjøre demorunder.' })
+  }
+
   const rom = await finnRom(data.user.id, hovedadmin, innhold.rom)
   if (!rom) return svar(404, { feil: 'Fant ikke rommet.' })
+
+  // Med `demo: true` gjelder handlingen demorunden til rommet. Bare runden kan styres der: botene endres ikke herfra.
+  if (innhold.demo === true) {
+    const demorom = await finnDemorom(rom)
+    if (!demorom) return svar(404, { feil: 'Fant ikke demorunden.' })
+    switch (innhold.handling) {
+      case 'avslutt-runde':
+        return avsluttRunde(demorom)
+      case 'saboter':
+        return saboter(demorom, innhold.inngrep, innhold.klan, innhold.omrade, innhold.minutter)
+      default:
+        return svar(400, { feil: 'Handlingen kan ikke brukes i en demorunde.' })
+    }
+  }
 
   switch (innhold.handling) {
     case 'opprett':
@@ -472,6 +554,10 @@ Deno.serve(async (req) => {
       return avsluttRunde(rom)
     case 'saboter':
       return saboter(rom, innhold.inngrep, innhold.klan, innhold.omrade, innhold.minutter)
+    case 'start-demo':
+      return startDemo(rom, innhold as Demovalg)
+    case 'slett-demo':
+      return slettDemo(rom)
     default:
       return svar(400, { feil: 'Ukjent handling.' })
   }

@@ -6,7 +6,7 @@ import Sabotasjepanel from './Sabotasjepanel.tsx'
 import { aktiveStormer, klokke, useSabotasje } from './sabotasje.ts'
 import Utmerkelser from './Utmerkelser.tsx'
 import { TEMAER } from './temaer.ts'
-import type { Effekt, Klan, Spillerstatus, Tilstand } from './useRunde.ts'
+import { useNaa, type Effekt, type Klan, type Spillerstatus, type Tilstand } from './useRunde.ts'
 
 export type Handling = (innhold: Record<string, unknown>) => Promise<{ data?: Record<string, never> & Record<string, unknown>; feil?: string }>
 
@@ -31,15 +31,6 @@ const OMTALE: Record<string, string> = {
   'division-by-zero': 'Udefinert. Ingen som har gått inn her, har kommet ut igjen.',
   'imaginary-island': 'Finnes bare hvis du godtar at i² = −1. Står ikke i 1T.',
   'trig-valley': 'Her er det ingen oppgaver ennå, men området teller like mye som alle andre.',
-}
-
-function useNaa() {
-  const [naa, setNaa] = useState(() => Date.now())
-  useEffect(() => {
-    const tidtaker = setInterval(() => setNaa(Date.now()), 1000)
-    return () => clearInterval(tidtaker)
-  }, [])
-  return naa
 }
 
 /** Klanene sortert etter kontrollpoeng: 1 poeng per minutt for hvert område klanen har eid. */

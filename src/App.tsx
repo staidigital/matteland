@@ -40,6 +40,7 @@ import PyFunksjoner from './pages/1t/programmering/pyfunksjoner/PyFunksjoner.tsx
 // Lastes for seg, så resten av siden slipper å laste ned Supabase
 const MathOfClans = lazy(() => import('./pages/mathofclans/MathOfClans.tsx'))
 const MathOfClansAdmin = lazy(() => import('./pages/mathofclans/Admin.tsx'))
+const MathOfClansDemo = lazy(() => import('./pages/mathofclans/Demo.tsx'))
 
 export default function App() {
   return (
@@ -61,6 +62,14 @@ export default function App() {
             element={
               <Suspense>
                 <MathOfClansAdmin />
+              </Suspense>
+            }
+          />
+          <Route
+            path="math-of-clans/demo"
+            element={
+              <Suspense>
+                <MathOfClansDemo />
               </Suspense>
             }
           />

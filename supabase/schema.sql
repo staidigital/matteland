@@ -10,19 +10,32 @@
 create table public.rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
-  owner_id uuid not null unique references auth.users (id) on delete cascade,
+  -- Null for demorom (spill.sql, demorunde)
+  owner_id uuid unique references auth.users (id) on delete cascade,
   -- Settes av «Vis lagene». rooms er i sanntidspublikasjonen, så spillerne henter de nye lagene når den endres.
-  teams_shown_at timestamptz
+  teams_shown_at timestamptz,
+  -- Demorommet til et vanlig rom, der boter spiller en demorunde (bare for hovedadmin). Har ingen eier, så alt som
+  -- slår opp rommet til læreren, finner bare det vanlige rommet.
+  demo_of uuid unique references public.rooms (id) on delete cascade,
+  constraint rooms_eier_eller_demo check ((owner_id is null) <> (demo_of is null))
 );
 
 -- Rommet kan ikke slettes så lenge det har spillere, ellers ville innloggingene deres blitt liggende igjen
+-- Boter (is_bot) i demorunder har ingen innlogging. Fremmednøkkelen ligger derfor på login_id, som er id for ekte
+-- spillere og null for boter, så ekte spillere fortsatt må ha en innlogging og slettes sammen med den.
 create table public.players (
-  id uuid primary key references auth.users (id) on delete cascade,
-  username text unique not null,
+  id uuid primary key,
+  username text not null,
   room_id uuid not null references public.rooms (id) on delete restrict,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  is_bot boolean not null default false,
+  login_id uuid generated always as (case when is_bot then null else id end) stored
+    references auth.users (id) on delete cascade
 );
 create index on public.players (room_id);
+-- Brukernavnene til ekte spillere er unike (de er innloggingen). Botene heter «Bot 1», «Bot 2» osv. i hvert demorom.
+create unique index players_username_key on public.players (username) where not is_bot;
+create unique index players_bot_username on public.players (room_id, username) where is_bot;
 
 -- Passord i klartekst, så læreren kan dele dem ut. Lærernes passord ligger også her, men vises bare for hovedadmin.
 create table public.player_credentials (
@@ -62,6 +75,7 @@ $$;
 revoke execute on function public.moc_my_room() from public, anon;
 grant execute on function public.moc_my_room() to authenticated, service_role;
 
+-- Demorommene (demo_of) har ingen eier, så bare hovedadmin ser dem
 create policy "Eget rom, hovedadmin ser alle"
   on public.rooms for select to authenticated
   using (public.is_admin() or id = (select public.moc_my_room()));

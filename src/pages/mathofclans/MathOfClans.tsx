@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { FunctionsHttpError, type Session } from '@supabase/supabase-js'
-import Spillskjerm, { type Handling } from './Spillskjerm.tsx'
+import type { Session } from '@supabase/supabase-js'
+import Spillskjerm from './Spillskjerm.tsx'
 import Lagoversikt from './Lagoversikt.tsx'
 import { useRunde } from './useRunde.ts'
-import { kanAdministrere, supabase, tilBrukernavn, tilEpost, useSesjon } from './supabase.ts'
+import { kanAdministrere, lagHandling, supabase, tilBrukernavn, tilEpost, useSesjon } from './supabase.ts'
 import './mathofclans.css'
 
 export default function MathOfClans() {
@@ -21,19 +21,6 @@ export default function MathOfClans() {
       <Innlogging />
     </section>
   )
-}
-
-/** Kaller en Edge Function og gir enten svaret eller feilmeldingen fra serveren. */
-function lagHandling(funksjon: 'spill' | 'administrer-spillere'): Handling {
-  return async (innhold) => {
-    const { data, error } = await supabase.functions.invoke(funksjon, { body: innhold })
-    if (!error) return { data }
-    if (error instanceof FunctionsHttpError) {
-      const svar = await error.context.json().catch(() => null)
-      if (svar?.feil) return { feil: svar.feil as string }
-    }
-    return { feil: 'Fikk ikke kontakt med serveren.' }
-  }
 }
 
 // Spillerne bruker «spill». Læreren observerer og kan gripe inn i runden med «administrer-spillere».
