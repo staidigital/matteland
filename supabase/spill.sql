@@ -126,6 +126,24 @@ to service_role;
 
 alter publication supabase_realtime add table public.rounds, public.round_regions, public.round_events;
 
+-- Klaner med færre spillere får litt flere soldater og mer gull per riktige svar (se moc_answer).
+-- Antall spillere i hver klan da runden startet. Faktoren er det største antallet i runden delt på antallet her.
+create table public.round_clans (
+  round_id uuid not null references public.rounds (id) on delete cascade,
+  clan_id uuid not null references public.clans (id) on delete cascade,
+  players integer not null check (players > 0),
+  primary key (round_id, clan_id)
+);
+
+alter table public.round_clans enable row level security;
+
+create policy "Runder i eget rom" on public.round_clans for select to authenticated
+  using (exists (select 1 from public.rounds r where r.id = round_id));
+
+revoke all on public.round_clans from anon, authenticated;
+grant select on public.round_clans to authenticated;
+grant all on public.round_clans to service_role;
+
 -- Runden som pågår i rommet til spilleren, eller null
 create function public.moc_active_round(p_player uuid)
 returns uuid
@@ -192,6 +210,12 @@ begin
   insert into public.player_stats (round_id, player_id, soldiers)
     select v_round, id, 20 from public.players where room_id = p_room and clan_id is not null;
 
+  -- Antall spillere i hver klan ligger fast gjennom runden
+  insert into public.round_clans (round_id, clan_id, players)
+    select v_round, clan_id, count(*) from public.players
+      where room_id = p_room and clan_id is not null
+      group by clan_id;
+
   insert into public.round_events (round_id, message) values (v_round, 'Runden har startet!');
   return v_round;
 end;
@@ -242,6 +266,9 @@ declare
   v_soldiers integer := 0;
   v_gold integer := 0;
   v_bonus boolean := false;
+  v_players integer;
+  v_largest integer;
+  v_factor numeric := 1;
   v_stats public.player_stats;
 begin
   update public.tasks t set answered_at = now()
@@ -265,8 +292,23 @@ begin
       where rr.round_id = v_task.round_id and rr.clan_id = v_clan and g.topic = v_task.topic
     ) into v_bonus;
     if v_bonus then
-      v_soldiers := ceil(v_soldiers * 1.5);
-      v_gold := ceil(v_gold * 1.5);
+      v_factor := 1.5;
+    end if;
+
+    -- Klaner med færre spillere enn de største får største klan / denne klanen, f.eks. 4/3 for en klan på 3
+    -- når de største har 4. Skatten endres ikke, den deles allerede på medlemmene.
+    select rc.players, (select max(players) from public.round_clans where round_id = v_task.round_id)
+      into v_players, v_largest
+      from public.round_clans rc
+      where rc.round_id = v_task.round_id and rc.clan_id = v_clan;
+
+    -- Ganger før det deles, så f.eks. 30 × 5/3 blir nøyaktig 50 og ikke 50,000…1, som ville blitt rundet opp til 51
+    if v_players is not null then
+      v_soldiers := ceil(v_soldiers * v_factor * v_largest / v_players);
+      v_gold := ceil(v_gold * v_factor * v_largest / v_players);
+    else
+      v_soldiers := ceil(v_soldiers * v_factor);
+      v_gold := ceil(v_gold * v_factor);
     end if;
 
     insert into public.player_stats (round_id, player_id, soldiers, gold, correct, points)
@@ -290,6 +332,8 @@ begin
     'soldater', v_soldiers,
     'gull', v_gold,
     'bonus', v_bonus,
+    -- Størrelsesfaktoren til klanen, f.eks. 1.33. Null for de største klanene og ved feil svar.
+    'klanbonus', case when v_players < v_largest then round(v_largest::numeric / v_players, 2) end,
     'status', to_jsonb(v_stats)
   );
 end;

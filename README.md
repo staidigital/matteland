@@ -8,6 +8,8 @@ npm install
 npm run dev
 ```
 
+`npm test` kjører testene for klanfordelingen i Math of Clans (`supabase/functions/administrer-spillere/klaner.test.ts`).
+
 ## Supabase CLI
 
 Math of Clans bruker Supabase. Edge Functions ligger i `supabase/functions/`, og SQL-filene i `supabase/`.

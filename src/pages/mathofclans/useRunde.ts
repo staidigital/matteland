@@ -27,9 +27,21 @@ export type Tilstand = {
   missilforsvar: string[]
   /** Sekunder hver klan har eid områder den ikke lenger eier. Tiden for områdene den eier nå, kommer i tillegg. */
   poeng: Record<string, number>
+  /** Antall spillere i hver klan da runden startet. Gir bonusen for klaner med færre spillere (klanbonus.ts). */
+  klanstorrelser: Record<string, number>
 }
 
-const TOM: Tilstand = { runde: null, klaner: [], spillere: [], omrader: {}, hendelser: [], status: null, missilforsvar: [], poeng: {} }
+const TOM: Tilstand = {
+  runde: null,
+  klaner: [],
+  spillere: [],
+  omrader: {},
+  hendelser: [],
+  status: null,
+  missilforsvar: [],
+  poeng: {},
+  klanstorrelser: {},
+}
 
 /** Holder spilltilstanden oppdatert med sanntidsendringer. Henter alt på nytt av og til i tilfelle noe glipper. */
 export function useRunde(spillerId: string) {
@@ -78,15 +90,17 @@ export function useRunde(spillerId: string) {
     }
 
     const runde = rundeSvar.data
-    const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar, poengSvar] = runde
+    const [omradeSvar, hendelseSvar, statusSvar, forsvarSvar, poengSvar, storrelseSvar] = runde
       ? await Promise.all([
           supabase.from('round_regions').select('region_id, clan_id, defenders, owned_since').eq('round_id', runde.id),
           supabase.from('round_events').select('id, message, created_at').eq('round_id', runde.id).order('created_at', { ascending: false }).limit(8),
           supabase.from('player_stats').select('soldiers, gold, correct, wrong, cooldown_until').eq('round_id', runde.id).eq('player_id', spillerId).maybeSingle(),
           supabase.from('round_missile_defenses').select('region_id').eq('round_id', runde.id),
           supabase.from('round_scores').select('clan_id, seconds').eq('round_id', runde.id),
+          // Tom før spill-klanstorrelse.sql er kjørt, og for runder som startet før det. Da får ingen klan bonus.
+          supabase.from('round_clans').select('clan_id, players').eq('round_id', runde.id),
         ])
-      : [null, null, null, null, null]
+      : [null, null, null, null, null, null]
 
     rundeId.current = runde?.id ?? null
     setFeil('')
@@ -99,6 +113,7 @@ export function useRunde(spillerId: string) {
       status: statusSvar?.data ?? null,
       missilforsvar: (forsvarSvar?.data ?? []).map((rad) => rad.region_id),
       poeng: Object.fromEntries((poengSvar?.data ?? []).map((rad) => [rad.clan_id, Number(rad.seconds)])),
+      klanstorrelser: Object.fromEntries((storrelseSvar?.data ?? []).map((rad) => [rad.clan_id, rad.players])),
     })
     setLastet(true)
   }, [spillerId])

@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { bonusforklaring, klanfaktorer, klanstorrelse, tellSpillere } from './klanbonus.ts'
 import type { Klan, Spiller } from './useRunde.ts'
 
 type LagoversiktProps = {
@@ -16,6 +17,10 @@ export default function Lagoversikt({ klaner, spillere, spillerId }: Lagoversikt
   const minKlan = klaner.find((k) => k.id === meg?.clan_id) ?? null
   const medlemmer = (klanId: string) => spillere.filter((s) => s.clan_id === klanId).map((s) => s.username)
   const lagkamerater = minKlan ? spillere.filter((s) => s.clan_id === minKlan.id && s.id !== spillerId).map((s) => s.username) : []
+  // Runden har ikke startet, så bonusen regnes ut fra klanene slik de er nå. Den låses når runden starter.
+  const antall = tellSpillere(spillere)
+  const faktor = klanfaktorer(antall)
+  const minFaktor = minKlan ? (faktor[minKlan.id] ?? 1) : 1
 
   return (
     <div className="moc-lag">
@@ -36,6 +41,7 @@ export default function Lagoversikt({ klaner, spillere, spillerId }: Lagoversikt
                 'Du er alene i klanen.'
               )}
             </p>
+            {minFaktor > 1 && <p className="moc-lag-bonus">{bonusforklaring(minFaktor)}</p>}
           </div>
         ) : (
           <div className="moc-lag-min moc-lag-ute">
@@ -63,6 +69,7 @@ export default function Lagoversikt({ klaner, spillere, spillerId }: Lagoversikt
                 {klan.name}
                 {klan.id === minKlan?.id && <span className="moc-lag-merke"> (din klan)</span>}
               </strong>
+              {navn.length > 0 && <span className="moc-lag-storrelse">{klanstorrelse(navn.length, faktor[klan.id])}</span>}
               <span className="moc-lag-medlemmer">{navn.length > 0 ? navn.join(', ') : 'Ingen spillere'}</span>
             </li>
           )
