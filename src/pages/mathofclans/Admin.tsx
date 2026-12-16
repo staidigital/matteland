@@ -741,11 +741,7 @@ function Spilleradministrasjon({ rom, romnavn, hovedadmin, meldEndring }: Spille
                 <button type="button" className="moc-knapp" disabled={venter || lagrerValg > 0} onClick={visLagene}>
                   Vis lagene
                 </button>
-                <p className="moc-beskjed">
-                  {runde
-                    ? 'Spillerne ser fortsatt forrige runde. «Vis lagene» nullstiller den og viser de nye klanene.'
-                    : 'Spillerne ser lagene nå. Endrer du klanene, trykker du «Vis lagene» igjen.'}
-                </p>
+                <p className="moc-beskjed">Dette nullstiller kartet og viser klanene for neste runde.</p>
               </div>
             )}
             <fieldset className="moc-admin-temaer">
@@ -785,7 +781,7 @@ function Spilleradministrasjon({ rom, romnavn, hovedadmin, meldEndring }: Spille
                   ))}
                 </select>
               </label>
-              <label className="moc-admin-pirater" title="Av og til går pirater i land og tar et tilfeldig kystområde">
+              <label className="moc-admin-bryter" title="Av og til går pirater i land og tar et tilfeldig kystområde">
                 <input type="checkbox" checked={pirater} onChange={(e) => setPirater(e.target.checked)} />
                 Pirater
               </label>
@@ -1137,11 +1133,11 @@ function Demokort({ rom }: { rom: string }) {
             ))}
           </select>
         </label>
-        <label title="Den første klanen får flinke boter som handler oftere, så den tar ledelsen. Fint for å teste «Jevn ut kampen».">
+        <label className="moc-admin-bryter" title="Den første klanen får flinke boter som handler oftere, så den tar ledelsen. Fint for å teste «Jevn ut kampen».">
           <input type="checkbox" checked={skjev} onChange={(e) => setSkjev(e.target.checked)} />
           Skjev kamp
         </label>
-        <label title="Av og til går pirater i land og tar et tilfeldig kystområde">
+        <label className="moc-admin-bryter" title="Av og til går pirater i land og tar et tilfeldig kystområde">
           <input type="checkbox" checked={pirater} onChange={(e) => setPirater(e.target.checked)} />
           Pirater
         </label>
