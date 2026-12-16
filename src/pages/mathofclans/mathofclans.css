@@ -1355,6 +1355,37 @@
   margin: 0;
 }
 
+/* Av/på-valg ved siden av nedtrekkslistene (pirater, skjev kamp): like høye som dem, med boksen foran teksten */
+.moc-admin-rad .moc-admin-bryter {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.moc-admin-rad .moc-admin-bryter:hover {
+  border-color: var(--ink);
+}
+
+.moc-admin-rad .moc-admin-bryter:has(input:not(:checked)) {
+  color: var(--muted);
+}
+
+.moc-kort .moc-admin-bryter input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--r1);
+  cursor: pointer;
+}
+
 .moc-kort select {
   min-height: 44px;
   padding: 8px;
