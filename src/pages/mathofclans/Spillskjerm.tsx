@@ -205,8 +205,9 @@ export default function Spillskjerm({
   const faktorer = klanfaktorer(tilstand.klanstorrelser)
   const minFaktor = klanId ? (faktorer[klanId] ?? 1) : 1
   const kartmal = skjelvSikte ? skjelvMal : aktivtSikte ? mal[aktivtSikte] : null
-  // Det siste piratvarselet. Forsvinner når piratene har gått i land.
-  const piratvarsel = aktiv ? effekter.filter((e) => e.effect === 'pirater_varsel').at(-1) : undefined
+  // Piratvarslene som gjelder nå. Et angrep fra havet rammer to områder, med et varsel for hvert. Et varsel forsvinner
+  // når piratene har gått i land.
+  const piratvarsler = aktiv ? effekter.filter((e) => e.effect === 'pirater_varsel') : []
 
   return (
     <div className="moc-spill">
@@ -273,7 +274,7 @@ export default function Spillskjerm({
               onEffektFerdig={fjernEffekt}
               stormKlaner={aktiv ? new Set(Object.keys(stormer)) : INGEN}
             />
-            {piratvarsel && <Piratvarsel key={piratvarsel.id} effekt={piratvarsel} />}
+            {piratvarsler.length > 0 && <Piratvarsel key={piratvarsler[0].id} varsler={piratvarsler} />}
           </div>
           {(kanSpille || valgt) && (
             <Kontrollinje
@@ -366,17 +367,24 @@ export default function Spillskjerm({
 
 /**
  * «Piratangrep!» med nedtelling til piratene går i land. Ligger i et hjørne av kartet og tar ikke imot klikk, så
- * spillerne kan fortsette med det de holder på med.
+ * spillerne kan fortsette med det de holder på med. Viser alle områdene som er varslet, med nedtellingen til det
+ * siste varselet.
  */
-function Piratvarsel({ effekt }: { effekt: Effekt }) {
+function Piratvarsel({ varsler }: { varsler: Effekt[] }) {
   const [naa, setNaa] = useState(() => Date.now())
   useEffect(() => {
     const tidtaker = setInterval(() => setNaa(Date.now()), 200)
     return () => clearInterval(tidtaker)
   }, [])
-  const igjen = Math.ceil((effekt.mottatt + NEDTELLING_MS - naa) / 1000)
-  const mot = OMRADER.find((o) => o.id === effekt.region_id)?.navn
-  const fra = OMRADER.find((o) => o.id === effekt.source_region_id)?.navn
+  const sist = Math.max(...varsler.map((v) => v.mottatt))
+  const igjen = Math.ceil((sist + NEDTELLING_MS - naa) / 1000)
+  const navn = (id: string | null | undefined) => OMRADER.find((o) => o.id === id)?.navn
+  const fraHavet = varsler.filter((v) => !v.source_region_id).map((v) => navn(v.region_id))
+  const linjer = varsler.filter((v) => v.source_region_id).map((v) => `Fra ${navn(v.source_region_id)} mot ${navn(v.region_id)}`)
+  if (fraHavet.length === 1) linjer.unshift(`Et piratskip styrer mot ${fraHavet[0]}`)
+  else if (fraHavet.length > 1) {
+    linjer.unshift(`${fraHavet.length === 2 ? 'To' : fraHavet.length} piratskip styrer mot ${fraHavet.slice(0, -1).join(', ')} og ${fraHavet.at(-1)}`)
+  }
 
   return (
     <div className="moc-piratvarsel" role="alert">
@@ -387,7 +395,9 @@ function Piratvarsel({ effekt }: { effekt: Effekt }) {
       </svg>
       <div>
         <strong>Piratangrep!</strong>
-        <small>{fra ? `Fra ${fra} mot ${mot}` : `Et piratskip styrer mot ${mot}`}</small>
+        {linjer.map((linje) => (
+          <small key={linje}>{linje}</small>
+        ))}
       </div>
       <span className="moc-piratvarsel-tall" aria-hidden="true">
         {igjen > 0 ? igjen : 'Nå!'}
