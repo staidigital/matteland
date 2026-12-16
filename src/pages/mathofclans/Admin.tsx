@@ -781,7 +781,7 @@ function Spilleradministrasjon({ rom, romnavn, hovedadmin, meldEndring }: Spille
                   ))}
                 </select>
               </label>
-              <label className="moc-admin-bryter" title="Av og til går pirater i land og tar et tilfeldig kystområde">
+              <label className="moc-admin-bryter" title="Av og til går pirater i land og tar to tilfeldige kystområder">
                 <input type="checkbox" checked={pirater} onChange={(e) => setPirater(e.target.checked)} />
                 Pirater
               </label>
@@ -1137,7 +1137,7 @@ function Demokort({ rom }: { rom: string }) {
           <input type="checkbox" checked={skjev} onChange={(e) => setSkjev(e.target.checked)} />
           Skjev kamp
         </label>
-        <label className="moc-admin-bryter" title="Av og til går pirater i land og tar et tilfeldig kystområde">
+        <label className="moc-admin-bryter" title="Av og til går pirater i land og tar to tilfeldige kystområder">
           <input type="checkbox" checked={pirater} onChange={(e) => setPirater(e.target.checked)} />
           Pirater
         </label>
