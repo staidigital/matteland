@@ -8,6 +8,8 @@ npm install
 npm run dev
 ```
 
+`npm test` kjører testene for klanfordelingen i Math of Clans (`supabase/functions/administrer-spillere/klaner.test.ts`).
+
 ## Supabase CLI
 
 Math of Clans bruker Supabase. Edge Functions ligger i `supabase/functions/`, og SQL-filene i `supabase/`.
@@ -52,8 +54,8 @@ Felles byggesteiner for interaktive presentasjoner ligger i `src/presentasjon/`:
 
 | Fil | Innhold |
 | --- | --- |
-| `Presentasjon.tsx` | Kontrollinjen, tastene, lærernotat og lys/mørk-tema |
-| `presentasjon.css` | Layout og komponenter (gjelder bare inne i `.presentasjon`). Farger og skrifter for hele nettstedet ligger i `src/tema.css` |
+| `Presentasjon.tsx` | Kontrollinjen, tastene og lærernotat |
+| `presentasjon.css` | Layout og komponenter (gjelder bare inne i `.presentasjon`). Farger og skrifter for hele nettstedet ligger i `src/tema.css` (se [Tema](#tema)) |
 | `ui.tsx` | Typene `Lysbilde` og `LysbildeProps`, `StepButtons` og `Slider` |
 | `matte.tsx` | Byggesteiner for matte: `Poly`, `Factored`, `Frac`, `Num` med mer |
 | `Graf.tsx` | Graf med rutenett og markerte nullpunkter |
@@ -64,5 +66,17 @@ Hver presentasjon har en egen mappe, f.eks. `src/pages/1t/nullpunktsfaktoriserin
 (rekkefølge, titler, steg og lærernotat), én fil per lysbilde i `lysbilder/` og en side som viser
 `<Presentasjon lysbilder={…} />`. Presentasjoner legges utenfor `Layout` i `src/App.tsx` så de får hele skjermen.
 
-Taster: → / mellomrom / PageDown neste (viser først steg, ruller så ned til skjult innhold), ← / PageUp forrige, N lærernotat, F fullskjerm, T lys/mørk,
+Taster: → / mellomrom / PageDown neste (viser først steg, ruller så ned til skjult innhold), ← / PageUp forrige, N lærernotat, F fullskjerm, T rutepapir/tavle,
 H skjul kontrollinjen, ? hjelp. Du kan lenke rett til et lysbilde med `#nummer`, f.eks. `/1t/nullpunktsfaktorisering#9`.
+
+## Tema
+
+Matteland har to tema: **tavle** (grønn, standard) og **rutepapir** (lyst). Brukeren velger selv med bryteren øverst
+på sidene, med `T` i presentasjonene eller med bryteren på puggelisten. Nettleserens fargeprofil
+(`prefers-color-scheme`) påvirker ikke valget.
+
+- Fargene ligger i `src/tema.css`: `:root` er tavla og `:root[data-theme='light']` er rutepapiret.
+- Valget settes som `data-theme` på `<html>` og lagres i `localStorage` (`matteland-tema`). Logikken ligger i
+  `src/tema.ts`, og bryteren i `src/components/TemaBryter.tsx`.
+- Et lite skript i `index.html` setter det lagrede temaet før React starter, så siden ikke blinker i feil farge.
+- Utskrift av puggelisten er alltid lys (`@media print` i `formler.css`).

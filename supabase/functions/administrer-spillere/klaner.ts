@@ -1,4 +1,4 @@
-// Fordeler spillere på klaner. Ren logikk uten database, så den kan testes for seg.
+// Fordeler spillere på klaner. Ren logikk uten database, så den kan testes for seg (klaner.test.ts).
 // I begge fordelingene varierer klanstørrelsene med høyst én spiller.
 
 export type SpillerStyrke = { id: string; styrke: number }
@@ -20,8 +20,18 @@ export function fordelTilfeldig(spillere: string[], antall: number, tilfeldig = 
 }
 
 /**
- * Lager klaner med omtrent lik samlet styrke. Den sterkeste spilleren som er igjen, går til klanen med lavest samlet
- * styrke som har plass. Deretter byttes spillere mellom klaner så lenge det gjør to klaner jevnere.
+ * Klaner med færre spillere får flere soldater og mer gull per riktige svar: belønningen ganges med
+ * største klan / denne klanen (moc_answer i supabase/spill-klanstorrelse.sql). De største klanene får faktor 1.
+ */
+export function storrelsesfaktorer(storrelser: number[]): number[] {
+  const storst = Math.max(...storrelser)
+  return storrelser.map((n) => (n > 0 ? storst / n : 1))
+}
+
+/**
+ * Lager klaner med omtrent lik justert styrke: samlet styrke ganget med størrelsesfaktoren, siden en mindre klan får
+ * mer igjen for hvert riktige svar. Den sterkeste spilleren som er igjen, går til klanen med lavest justert styrke
+ * som har plass. Deretter byttes spillere mellom klaner så lenge det gjør to klaner jevnere.
  * Styrken får litt støy før sorteringen, så spillere med nesten lik styrke ikke havner sammen hver gang.
  */
 export function fordelBalansert(spillere: SpillerStyrke[], antall: number, tilfeldig = Math.random): string[][] {
@@ -29,9 +39,12 @@ export function fordelBalansert(spillere: SpillerStyrke[], antall: number, tilfe
   const grunn = Math.floor(spillere.length / antall)
   const ekstra = spillere.length % antall
   const plasser = Array.from({ length: antall }, (_, i) => grunn + (i < ekstra ? 1 : 0))
+  // Størrelsene ligger fast fra start, så faktorene gjør det også
+  const faktor = storrelsesfaktorer(plasser)
 
   const klaner: SpillerStyrke[][] = Array.from({ length: antall }, () => [])
   const sum = new Array<number>(antall).fill(0)
+  const justert = (i: number) => sum[i] * faktor[i]
 
   const sortert = stokk(spillere, tilfeldig)
     .map((spiller) => ({ spiller, nokkel: spiller.styrke * (0.9 + 0.2 * tilfeldig()) }))
@@ -41,14 +54,14 @@ export function fordelBalansert(spillere: SpillerStyrke[], antall: number, tilfe
   for (const spiller of sortert) {
     let valgt = -1
     for (const i of stokk([...plasser.keys()], tilfeldig)) {
-      if (klaner[i].length < plasser[i] && (valgt === -1 || sum[i] < sum[valgt])) valgt = i
+      if (klaner[i].length < plasser[i] && (valgt === -1 || justert(i) < justert(valgt))) valgt = i
     }
     klaner[valgt].push(spiller)
     sum[valgt] += spiller.styrke
   }
 
-  // Et bytte som gjør forskjellen mellom to klaner mindre, endrer ikke størrelsene og gjør fordelingen jevnere.
-  // Hvert bytte minsker summen av kvadratene av klanstyrkene, så løkka stopper.
+  // Et bytte som gjør forskjellen i justert styrke mellom to klaner mindre, endrer ikke størrelsene og gjør
+  // fordelingen jevnere. Hvert slikt bytte minsker summen av faktor × samlet styrke² over klanene, så løkka stopper.
   let byttet = true
   while (byttet) {
     byttet = false
@@ -57,8 +70,9 @@ export function fordelBalansert(spillere: SpillerStyrke[], antall: number, tilfe
         for (let x = 0; x < klaner[a].length; x++) {
           for (let y = 0; y < klaner[b].length; y++) {
             const flytt = klaner[a][x].styrke - klaner[b][y].styrke
-            const forskjell = sum[a] - sum[b]
-            if (Math.abs(forskjell - 2 * flytt) < Math.abs(forskjell) - 1e-9) {
+            const forskjell = justert(a) - justert(b)
+            const etter = forskjell - flytt * (faktor[a] + faktor[b])
+            if (Math.abs(etter) < Math.abs(forskjell) - 1e-9) {
               ;[klaner[a][x], klaner[b][y]] = [klaner[b][y], klaner[a][x]]
               sum[a] -= flytt
               sum[b] += flytt

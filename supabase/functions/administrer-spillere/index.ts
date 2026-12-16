@@ -1,4 +1,5 @@
-// Oppretter, endrer og sletter spillere, fordeler klaner og styrer runder. Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
+// Oppretter, endrer og sletter spillere og mapper, fordeler klaner, styrer runder og griper inn i dem (sabotasje), og
+// starter demorunder med boter. Trenger secret-nøkkelen, så det kan ikke gjøres fra nettleseren.
 // Alt gjelder ett rom: en lærer styrer bare sitt eget, mens hovedadmin kan velge rom og dessuten opprette og slette lærere.
 // Publiseres med --no-verify-jwt, fordi innloggingen sjekkes her i koden.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -56,12 +57,16 @@ async function lagBruker(brukernavn: unknown, passord: unknown, rolle?: 'laerer'
   return { id }
 }
 
-async function opprett(rom: string, brukernavn: unknown, passord: unknown) {
+/** Nye spillere kan legges rett i en mappe. Mappen sjekkes før brukeren lages, så det ikke blir noe å rydde opp. */
+async function opprett(rom: string, brukernavn: unknown, passord: unknown, mappe: unknown) {
+  if (mappe && !(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
   const bruker = await lagBruker(brukernavn, passord)
   if ('feil' in bruker) return bruker.feil
 
   const navn = (brukernavn as string).trim().toLowerCase()
-  const { error } = await admin.from('players').insert({ id: bruker.id, username: navn, room_id: rom })
+  const { error } = await admin
+    .from('players')
+    .insert({ id: bruker.id, username: navn, room_id: rom, folder_id: mappe || null })
   if (error) {
     // Passordraden slettes sammen med brukeren (on delete cascade)
     await admin.auth.admin.deleteUser(bruker.id)
@@ -138,6 +143,10 @@ async function slett(rom: string, id: unknown) {
 async function slettLaerer(rom: unknown) {
   const laerer = await finnLaerer(rom)
   if (!laerer) return svar(404, { feil: 'Fant ikke læreren.' })
+
+  // Demorommet har boter uten innlogging, og ville ellers hindret at rommet slettes
+  const { error: demoFeil } = await admin.rpc('moc_stop_demo', { p_room: rom })
+  if (demoFeil) return svar(500, { feil: demoFeil.message })
 
   const { data: spillere, error } = await admin.from('players').select('id').eq('room_id', rom as string)
   if (error) return svar(500, { feil: error.message })
@@ -235,19 +244,173 @@ async function settMed(rom: string, id: unknown, med: unknown) {
   return svar(200, { ok: true })
 }
 
-async function startRunde(rom: string, minutter: unknown, temaer: unknown) {
-  if (typeof minutter !== 'number' || minutter < 1 || minutter > 180) return svar(400, { feil: 'Ugyldig rundelengde.' })
-  // Uten temaer brukes alle, så eldre versjoner av adminsiden fortsatt virker
+/** Hindrer at funksjonen endrer mapper i andre rom. */
+async function erMappe(id: unknown, rom: string) {
+  if (typeof id !== 'string') return false
+  const { data } = await admin.from('folders').select('id').eq('id', id).eq('room_id', rom).maybeSingle()
+  return data !== null
+}
+
+/** Gir det trimmede navnet, eller `null` hvis det ikke er gyldig. */
+function mappenavn(navn: unknown) {
+  if (typeof navn !== 'string') return null
+  const trimmet = navn.trim()
+  return trimmet.length >= 1 && trimmet.length <= 40 ? trimmet : null
+}
+
+const FINNES_ALLEREDE = '23505'
+
+async function opprettMappe(rom: string, navn: unknown) {
+  const gyldig = mappenavn(navn)
+  if (!gyldig) return svar(400, { feil: 'Mappenavnet må ha 1–40 tegn.' })
+  const { data, error } = await admin.from('folders').insert({ room_id: rom, name: gyldig }).select('id').single()
+  if (error?.code === FINNES_ALLEREDE) return svar(409, { feil: 'Det finnes allerede en mappe med det navnet.' })
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { id: data.id })
+}
+
+async function endreMappe(rom: string, mappe: unknown, navn: unknown) {
+  const gyldig = mappenavn(navn)
+  if (!gyldig) return svar(400, { feil: 'Mappenavnet må ha 1–40 tegn.' })
+  if (!(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+  const { error } = await admin.from('folders').update({ name: gyldig }).eq('id', mappe as string).eq('room_id', rom)
+  if (error?.code === FINNES_ALLEREDE) return svar(409, { feil: 'Det finnes allerede en mappe med det navnet.' })
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+/** Spillerne i mappen slettes ikke, men havner i «Uten mappe» (on delete set null). */
+async function slettMappe(rom: string, mappe: unknown) {
+  if (!(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+  const { error } = await admin.from('folders').delete().eq('id', mappe as string).eq('room_id', rom)
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+/** Flytter én eller flere spillere til en mappe. Uten mappe (`null`) havner de i «Uten mappe». */
+async function settMappe(rom: string, ider: unknown, mappe: unknown) {
+  if (!Array.isArray(ider) || ider.length === 0 || ider.length > 1000 || ider.some((id) => typeof id !== 'string')) {
+    return svar(400, { feil: 'Velg minst én spiller.' })
+  }
+  if (mappe && !(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+
+  const unike = [...new Set(ider as string[])]
+  const { count, error: tellFeil } = await admin
+    .from('players')
+    .select('id', { count: 'exact', head: true })
+    .eq('room_id', rom)
+    .in('id', unike)
+  if (tellFeil) return svar(500, { feil: tellFeil.message })
+  if (count !== unike.length) return svar(404, { feil: 'Fant ikke spilleren.' })
+
+  const { error } = await admin.from('players').update({ folder_id: mappe || null }).eq('room_id', rom).in('id', unike)
+  if (error) return svar(500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+/**
+ * Velger alle spillerne i mappen, og bare dem, til neste runde. Uten mappe (`null`) gjelder det spillerne uten mappe.
+ * Gjelder fra neste runde, så det er trygt mens en runde pågår, slik som sett-med.
+ */
+async function velgMappeTilRunde(rom: string, mappe: unknown) {
+  if (mappe && !(await erMappe(mappe, rom))) return svar(404, { feil: 'Fant ikke mappen.' })
+
+  const med = admin.from('players').update({ in_next_round: true }).eq('room_id', rom)
+  const ute = admin.from('players').update({ in_next_round: false }).eq('room_id', rom)
+  // Mappen er sjekket mot databasen over, så id-en er trygg å sette inn i filteret
+  const [medSvar, uteSvar] = await Promise.all(
+    mappe
+      ? [med.eq('folder_id', mappe as string), ute.or(`folder_id.is.null,folder_id.neq.${mappe}`)]
+      : [med.is('folder_id', null), ute.not('folder_id', 'is', null)],
+  )
+  const feil = medSvar.error ?? uteSvar.error
+  if (feil) return svar(500, { feil: feil.message })
+  return svar(200, { ok: true })
+}
+
+/** Sjekker temaene læreren valgte, og gir dem i fast rekkefølge. Uten temaer brukes alle. */
+function sjekkTemaer(temaer: unknown): { temaer: string[] } | { feil: Response } {
   const valgte = temaer === undefined ? [...TEMAER] : temaer
   if (!Array.isArray(valgte) || valgte.some((t) => !(TEMAER as readonly unknown[]).includes(t))) {
-    return svar(400, { feil: 'Ukjent tema.' })
+    return { feil: svar(400, { feil: 'Ukjent tema.' }) }
   }
-  if (valgte.length === 0) return svar(400, { feil: 'Velg minst ett tema.' })
+  if (valgte.length === 0) return { feil: svar(400, { feil: 'Velg minst ett tema.' }) }
+  return { temaer: TEMAER.filter((t) => valgte.includes(t)) }
+}
+
+/** `pirater` skrur piratene av eller på for runden (spill-pirater.sql). Uten verdien er de på. */
+async function startRunde(rom: string, minutter: unknown, temaer: unknown, pirater: unknown) {
+  if (typeof minutter !== 'number' || minutter < 1 || minutter > 180) return svar(400, { feil: 'Ugyldig rundelengde.' })
+  if (pirater !== undefined && typeof pirater !== 'boolean') return svar(400, { feil: 'Ugyldig valg for pirater.' })
+  // Uten temaer brukes alle, så eldre versjoner av adminsiden fortsatt virker
+  const valgte = sjekkTemaer(temaer)
+  if ('feil' in valgte) return valgte.feil
   const { error } = await admin.rpc('moc_start_round', {
     p_room: rom,
     p_minutes: Math.round(minutter),
-    p_topics: TEMAER.filter((t) => valgte.includes(t)),
+    p_topics: valgte.temaer,
+    p_pirates: pirater ?? true,
   })
+  if (error) return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
+  return svar(200, { ok: true })
+}
+
+type Demovalg = {
+  boter: unknown
+  klaner: unknown
+  minutter: unknown
+  tempo: unknown
+  skjev: unknown
+  temaer: unknown
+  pirater: unknown
+}
+
+const erHeltall = (verdi: unknown): verdi is number => typeof verdi === 'number' && Number.isInteger(verdi)
+
+/**
+ * Bare for hovedadmin. Starter en demorunde i demorommet til rommet (spill-demo.sql). Botene spiller av seg selv, og blander seg aldri med
+ * spillerne i rommet. En demo som allerede finnes, erstattes. Databasen sjekker grensene for tallene.
+ */
+async function startDemo(rom: string, valg: Demovalg) {
+  const { boter, klaner, minutter, tempo, skjev, temaer, pirater } = valg
+  if (!erHeltall(boter) || !erHeltall(klaner) || !erHeltall(minutter) || !erHeltall(tempo)) {
+    return svar(400, { feil: 'Ugyldige innstillinger for demorunden.' })
+  }
+  if (skjev !== undefined && typeof skjev !== 'boolean') return svar(400, { feil: 'Ugyldig valg for skjev kamp.' })
+  if (pirater !== undefined && typeof pirater !== 'boolean') return svar(400, { feil: 'Ugyldig valg for pirater.' })
+  const valgte = sjekkTemaer(temaer)
+  if ('feil' in valgte) return valgte.feil
+  const { error } = await admin.rpc('moc_start_demo', {
+    p_room: rom,
+    p_bots: boter,
+    p_clans: klaner,
+    p_minutes: minutter,
+    p_tempo: tempo,
+    p_skewed: skjev ?? false,
+    p_topics: valgte.temaer,
+    p_pirates: pirater ?? true,
+  })
+  return rpcSvar(null, error)
+}
+
+/** Sletter demorommet med botene, klanene og runden. Gjør ingenting når det ikke finnes noen demo. */
+async function slettDemo(rom: string) {
+  const { error } = await admin.rpc('moc_stop_demo', { p_room: rom })
+  return rpcSvar(null, error)
+}
+
+/** Demorommet til rommet, eller `null` når rommet ikke har noen demo. */
+async function finnDemorom(rom: string) {
+  const { data } = await admin.from('rooms').select('id').eq('demo_of', rom).maybeSingle()
+  return (data?.id as string | undefined) ?? null
+}
+
+/**
+ * Nullstiller forrige runde i rommet, så spillerne ser de nye lagene og kan sette seg sammen før runden starter.
+ * Databasen avviser det mens en runde pågår, og når rommet ikke har klaner.
+ */
+async function visLagene(rom: string) {
+  const { error } = await admin.rpc('moc_show_teams', { p_room: rom })
   if (error) return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
   return svar(200, { ok: true })
 }
@@ -258,11 +421,48 @@ async function avsluttRunde(rom: string) {
   return svar(200, { ok: true })
 }
 
-const LAERERHANDLINGER = ['opprett-laerer', 'bytt-laererpassord', 'slett-laerer']
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** En lærer får alltid sitt eget rom. Hovedadmin kan velge et annet, og får ellers sitt eget. */
+/** Egne feilmeldinger fra databasen (P0001) vises til læreren. */
+function rpcSvar(data: unknown, error: { code?: string; message: string } | null) {
+  if (!error) return svar(200, (data ?? { ok: true }) as Record<string, unknown>)
+  return svar(error.code === 'P0001' ? 400 : 500, { feil: error.message })
+}
+
+/**
+ * Læreren griper inn i runden som pågår i rommet, for å jevne ut en skjev kamp. Databasen sjekker at klanen eller
+ * området hører til runden i rommet (spill-sabotasje.sql). Spillerne ser inngrepet som en hendelse i spillet.
+ */
+async function saboter(rom: string, inngrep: unknown, klan: unknown, omrade: unknown, minutter: unknown) {
+  const gyldigKlan = typeof klan === 'string' && UUID.test(klan)
+  switch (inngrep) {
+    case 'forsyninger': {
+      if (!gyldigKlan) return svar(400, { feil: 'Velg en klan.' })
+      const { data, error } = await admin.rpc('moc_sabotage_supplies', { p_room: rom, p_clan: klan })
+      return rpcSvar(data, error)
+    }
+    case 'storm': {
+      if (!gyldigKlan) return svar(400, { feil: 'Velg en klan.' })
+      if (typeof minutter !== 'number' || !Number.isInteger(minutter)) return svar(400, { feil: 'Ugyldig varighet.' })
+      const { data, error } = await admin.rpc('moc_sabotage_storm', { p_room: rom, p_clan: klan, p_minutes: minutter })
+      return rpcSvar(data, error)
+    }
+    case 'jordskjelv': {
+      if (typeof omrade !== 'string') return svar(400, { feil: 'Velg et område.' })
+      const { data, error } = await admin.rpc('moc_sabotage_earthquake', { p_room: rom, p_region: omrade })
+      return rpcSvar(data, error)
+    }
+    default:
+      return svar(400, { feil: 'Ukjent inngrep.' })
+  }
+}
+
+const LAERERHANDLINGER = ['opprett-laerer', 'bytt-laererpassord', 'slett-laerer']
+const DEMOHANDLINGER = ['start-demo', 'slett-demo']
+
+/** En lærer får alltid sitt eget rom. Hovedadmin kan velge et annet, og får ellers sitt eget. Aldri et demorom. */
 async function finnRom(bruker: string, hovedadmin: boolean, onsket: unknown) {
-  const sporring = admin.from('rooms').select('id')
+  const sporring = admin.from('rooms').select('id').is('demo_of', null)
   const { data } =
     hovedadmin && typeof onsket === 'string'
       ? await sporring.eq('id', onsket).maybeSingle()
@@ -301,12 +501,31 @@ Deno.serve(async (req) => {
       return slettLaerer(innhold.rom)
   }
 
+  // Demorunder (spill-demo.sql) er bare for hovedadmin
+  if ((innhold.demo === true || DEMOHANDLINGER.includes(innhold.handling as string)) && !hovedadmin) {
+    return svar(403, { feil: 'Bare hovedadmin kan kjøre demorunder.' })
+  }
+
   const rom = await finnRom(data.user.id, hovedadmin, innhold.rom)
   if (!rom) return svar(404, { feil: 'Fant ikke rommet.' })
 
+  // Med `demo: true` gjelder handlingen demorunden til rommet. Bare runden kan styres der: botene endres ikke herfra.
+  if (innhold.demo === true) {
+    const demorom = await finnDemorom(rom)
+    if (!demorom) return svar(404, { feil: 'Fant ikke demorunden.' })
+    switch (innhold.handling) {
+      case 'avslutt-runde':
+        return avsluttRunde(demorom)
+      case 'saboter':
+        return saboter(demorom, innhold.inngrep, innhold.klan, innhold.omrade, innhold.minutter)
+      default:
+        return svar(400, { feil: 'Handlingen kan ikke brukes i en demorunde.' })
+    }
+  }
+
   switch (innhold.handling) {
     case 'opprett':
-      return opprett(rom, innhold.brukernavn, innhold.passord)
+      return opprett(rom, innhold.brukernavn, innhold.passord, innhold.mappe)
     case 'bytt-passord':
       return byttPassord(rom, innhold.id, innhold.passord)
     case 'slett':
@@ -317,10 +536,28 @@ Deno.serve(async (req) => {
       return settKlan(rom, innhold.id, innhold.klan)
     case 'sett-med':
       return settMed(rom, innhold.id, innhold.med)
+    case 'opprett-mappe':
+      return opprettMappe(rom, innhold.navn)
+    case 'endre-mappe':
+      return endreMappe(rom, innhold.mappe, innhold.navn)
+    case 'slett-mappe':
+      return slettMappe(rom, innhold.mappe)
+    case 'sett-mappe':
+      return settMappe(rom, innhold.ider ?? (innhold.id === undefined ? undefined : [innhold.id]), innhold.mappe)
+    case 'velg-mappe-til-runde':
+      return velgMappeTilRunde(rom, innhold.mappe)
+    case 'vis-lagene':
+      return visLagene(rom)
     case 'start-runde':
-      return startRunde(rom, innhold.minutter, innhold.temaer)
+      return startRunde(rom, innhold.minutter, innhold.temaer, innhold.pirater)
     case 'avslutt-runde':
       return avsluttRunde(rom)
+    case 'saboter':
+      return saboter(rom, innhold.inngrep, innhold.klan, innhold.omrade, innhold.minutter)
+    case 'start-demo':
+      return startDemo(rom, innhold as Demovalg)
+    case 'slett-demo':
+      return slettDemo(rom)
     default:
       return svar(400, { feil: 'Ukjent handling.' })
   }

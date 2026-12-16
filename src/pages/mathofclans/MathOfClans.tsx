@@ -1,9 +1,10 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { FunctionsHttpError, type Session } from '@supabase/supabase-js'
-import Spillskjerm, { type Handling } from './Spillskjerm.tsx'
+import type { Session } from '@supabase/supabase-js'
+import Spillskjerm from './Spillskjerm.tsx'
+import Lagoversikt from './Lagoversikt.tsx'
 import { useRunde } from './useRunde.ts'
-import { kanAdministrere, supabase, tilBrukernavn, tilEpost, useSesjon } from './supabase.ts'
+import { kanAdministrere, lagHandling, supabase, tilBrukernavn, tilEpost, useSesjon } from './supabase.ts'
 import './mathofclans.css'
 
 export default function MathOfClans() {
@@ -22,18 +23,12 @@ export default function MathOfClans() {
   )
 }
 
+// Spillerne bruker «spill». Læreren observerer og kan gripe inn i runden med «administrer-spillere».
+const handling = lagHandling('spill')
+const administrer = lagHandling('administrer-spillere')
+
 function Innlogget({ sesjon }: { sesjon: Session }) {
   const { tilstand, lastet, feil, settStatus, effekter, fjernEffekt, oppdaterForsvar } = useRunde(sesjon.user.id)
-
-  const handling: Handling = useCallback(async (innhold) => {
-    const { data, error } = await supabase.functions.invoke('spill', { body: innhold })
-    if (!error) return { data }
-    if (error instanceof FunctionsHttpError) {
-      const svar = await error.context.json().catch(() => null)
-      if (svar?.feil) return { feil: svar.feil as string }
-    }
-    return { feil: 'Fikk ikke kontakt med serveren.' }
-  }, [])
 
   return (
     <section className="moc-spillside">
@@ -50,7 +45,12 @@ function Innlogget({ sesjon }: { sesjon: Session }) {
 
       {feil && <p className="moc-feil" role="alert">{feil}</p>}
 
-      {lastet && !tilstand.runde && (
+      {/* Mellom rundene: lagene vises når læreren har fordelt klaner og nullstilt forrige runde («Vis lagene») */}
+      {lastet && !tilstand.runde && tilstand.klaner.length > 0 && (
+        <Lagoversikt klaner={tilstand.klaner} spillere={tilstand.spillere} spillerId={sesjon.user.id} />
+      )}
+
+      {lastet && !tilstand.runde && tilstand.klaner.length === 0 && (
         <p className="moc-beskjed">Ingen runde er startet ennå. Vent til læreren starter en runde.</p>
       )}
 
@@ -63,6 +63,7 @@ function Innlogget({ sesjon }: { sesjon: Session }) {
           effekter={effekter}
           fjernEffekt={fjernEffekt}
           oppdaterForsvar={oppdaterForsvar}
+          administrer={kanAdministrere(sesjon) ? administrer : undefined}
         />
       )}
     </section>

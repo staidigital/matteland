@@ -4,6 +4,7 @@ import '../../../presentasjon/fonter.css';
 import '../../../presentasjon/presentasjon.css';
 import './formler.css';
 import { ABC, FactorForm, Frac, Gen, V, X, X1, X2 } from '../../../presentasjon/matte';
+import TemaBryter from '../../../components/TemaBryter.tsx';
 
 const A = () => <V c="a" />;
 const B = () => <V c="b" />;
@@ -185,6 +186,7 @@ export default function Formler() {
             <p className="muted">Formlene du skal kunne utenat.</p>
           </div>
           <div className="row skjul-utskrift">
+            <TemaBryter />
             <Link className="btn" to="/1t">
               ← 1T
             </Link>

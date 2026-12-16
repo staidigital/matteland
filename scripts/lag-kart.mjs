@@ -96,12 +96,28 @@ const celler = punkter.map((a, i) =>
 const naboer = OMRADER.map(() => new Set())
 const erKystpunkt = (p) => omriss.some((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) < 0.5)
 
+/** Om punktet ligger på øyas omriss, også mellom to hjørner i omrisset. */
+function paOmriss(p) {
+  return omriss.some((a, i) => {
+    const b = omriss[(i + 1) % omriss.length]
+    const dx = b[0] - a[0]
+    const dy = b[1] - a[1]
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+    return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]) < 0.5
+  })
+}
+
 const data = OMRADER.map(([id, navn, tema, , , terreng, forsvarere], i) => {
   const celle = celler[i]
   const omrisset = []
+  // Kystområde: minst én kant av cellen ligger på øyas omriss. Der kan pirater gå i land.
+  let kyst = false
   celle.forEach((p, k) => {
     const q = celle[(k + 1) % celle.length]
     omrisset.push(p)
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 1 && paOmriss(p) && paOmriss(q) && paOmriss([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])) {
+      kyst = true
+    }
     // Felles grense: begge endepunkter er like langt fra denne cellens punkt og et annet punkt
     const felles = punkter.findIndex((b, j) => {
       if (j === i) return false
@@ -128,6 +144,7 @@ const data = OMRADER.map(([id, navn, tema, , , terreng, forsvarere], i) => {
     terreng,
     forsvarere,
     stengt: STENGT.has(id),
+    kyst: kyst && !STENGT.has(id),
     x: Math.round(cx),
     y: Math.round(cy),
     sti: `M${omrisset.map((p) => p.join(' ')).join('L')}Z`,
@@ -184,6 +201,7 @@ data.push({
   terreng: 1,
   forsvarere: 0,
   stengt: true,
+  kyst: false,
   x: 942,
   y: 632,
   sti: `M${oy.map((p) => p.join(' ')).join('L')}Z`,
@@ -199,12 +217,13 @@ const tekst = (s) => (s === null ? 'null' : `'${s.replaceAll("'", "''")}'`)
 const rader = data.map((o) => {
   const start = starter.indexOf(o.id)
   const naboliste = o.naboer.length ? `array[${o.naboer.map(tekst).join(', ')}]::text[]` : `'{}'::text[]`
-  return `  (${tekst(o.id)}, ${tekst(o.navn)}, ${tekst(o.tema)}, ${o.terreng}, ${o.forsvarere}, ${o.stengt}, ${start >= 0 ? start + 1 : 'null'}, ${naboliste})`
+  return `  (${tekst(o.id)}, ${tekst(o.navn)}, ${tekst(o.tema)}, ${o.terreng}, ${o.forsvarere}, ${o.stengt}, ${o.kyst}, ${start >= 0 ? start + 1 : 'null'}, ${naboliste})`
 })
 writeFileSync(
   new URL('../supabase/spill-kart.sql', import.meta.url),
-  `-- Generert av scripts/lag-kart.mjs. Kjøres etter spill.sql.\ndelete from public.regions;\ninsert into public.regions (id, name, topic, defense, start_defenders, locked, start_order, neighbors) values\n${rader.join(',\n')};\n`,
+  `-- Generert av scripts/lag-kart.mjs. Kjøres etter spill.sql.\ndelete from public.regions;\ninsert into public.regions (id, name, topic, defense, start_defenders, locked, coastal, start_order, neighbors) values\n${rader.join(',\n')};\n`,
 )
 
 console.log('Starter:', starter.join(', '))
+console.log('Kyst:', data.filter((o) => o.kyst).map((o) => o.id).join(', '))
 console.log(data.map((o) => `${o.id}: ${o.naboer.length}`).join('\n'))

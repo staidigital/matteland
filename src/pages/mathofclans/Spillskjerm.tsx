@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import Kart, { OMRADER } from './Kart.tsx'
+import Kart, { NEDTELLING_MS, OMRADER } from './Kart.tsx'
+import { bonusforklaring, formaterFaktor, klanfaktorer, klanstorrelse } from './klanbonus.ts'
 import Matte from './Matte.tsx'
+import Sabotasjepanel from './Sabotasjepanel.tsx'
+import { aktiveStormer, klokke, useSabotasje } from './sabotasje.ts'
+import Utmerkelser from './Utmerkelser.tsx'
 import { TEMAER } from './temaer.ts'
-import type { Effekt, Klan, Spillerstatus, Tilstand } from './useRunde.ts'
+import { useNaa, type Effekt, type Klan, type Spillerstatus, type Tilstand } from './useRunde.ts'
 
 export type Handling = (innhold: Record<string, unknown>) => Promise<{ data?: Record<string, never> & Record<string, unknown>; feil?: string }>
 
@@ -16,6 +20,8 @@ const NIVAER = [
 const SKATT_PER_OMRADE = 2
 const SOLDATPAKKE = { soldater: 10, pris: 30 }
 const PRIS = { nuke: 150, missil: 100 }
+// Gullet klanen finner når den jager piratene fra et område (spill-pirater.sql)
+const PIRATBELONNING = 10
 
 type Vare = keyof typeof PRIS
 
@@ -27,21 +33,6 @@ const OMTALE: Record<string, string> = {
   'trig-valley': 'Her er det ingen oppgaver ennå, men området teller like mye som alle andre.',
 }
 
-function useNaa() {
-  const [naa, setNaa] = useState(() => Date.now())
-  useEffect(() => {
-    const tidtaker = setInterval(() => setNaa(Date.now()), 1000)
-    return () => clearInterval(tidtaker)
-  }, [])
-  return naa
-}
-
-function klokke(sekunder: number) {
-  const s = Math.max(0, Math.ceil(sekunder))
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-}
-
-/** Klaner rangert etter antall områder, deretter forsvarere. */
 /** Klanene sortert etter kontrollpoeng: 1 poeng per minutt for hvert område klanen har eid. */
 function rangering(tilstand: Tilstand, naa: number) {
   const slutt = tilstand.runde ? Math.min(naa, Date.parse(tilstand.runde.ends_at)) : naa
@@ -69,9 +60,20 @@ type Props = {
   effekter: Effekt[]
   fjernEffekt: (id: string) => void
   oppdaterForsvar: () => Promise<void>
+  /** Handlingene til læreren (administrer-spillere). Mangler for spillerne, og da vises ikke sabotasjepanelet. */
+  administrer?: Handling
 }
 
-export default function Spillskjerm({ tilstand, spillerId, handling, settStatus, effekter, fjernEffekt, oppdaterForsvar }: Props) {
+export default function Spillskjerm({
+  tilstand,
+  spillerId,
+  handling,
+  settStatus,
+  effekter,
+  fjernEffekt,
+  oppdaterForsvar,
+  administrer,
+}: Props) {
   const naa = useNaa()
   const [valgt, setValgt] = useState<string | null>(null)
   // Ligger her og ikke i områdepanelet, så slideren beholder verdien når spilleren velger et nytt område
@@ -86,35 +88,52 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
   const igjen = tilstand.runde ? (new Date(tilstand.runde.ends_at).getTime() - naa) / 1000 : 0
   const aktiv = igjen > 0
   const kanSpille = aktiv && klan !== null && tilstand.status !== null
+  const stormer = aktiveStormer(tilstand.klaneffekter, naa)
+  // Sekunder igjen av stormen over klanen din. En klan i storm kan ikke angripe eller sende nuker.
+  const minStorm = klanId ? (stormer[klanId] as number | undefined) : undefined
+  const iStorm = minStorm !== undefined
+
+  const sabotasje = useSabotasje(administrer)
+  const kanSabotere = aktiv && administrer !== undefined
+  const skjelvSikte = kanSabotere && sabotasje.valgt === 'jordskjelv' && sabotasje.sikter
 
   const angripbare = useMemo(() => {
-    if (!kanSpille) return new Set<string>()
+    if (!kanSpille || iStorm) return new Set<string>()
     const egne = OMRADER.filter((o) => tilstand.omrader[o.id]?.clan_id === klanId)
     const kandidater = egne.length ? egne.flatMap((o) => o.naboer) : OMRADER.filter((o) => !o.stengt).map((o) => o.id)
     return new Set(kandidater.filter((id) => tilstand.omrader[id] && tilstand.omrader[id].clan_id !== klanId))
-  }, [kanSpille, tilstand.omrader, klanId])
+  }, [kanSpille, iStorm, tilstand.omrader, klanId])
 
   const mal = useMemo(() => {
     const finnes = OMRADER.filter((o) => tilstand.omrader[o.id])
     return {
       // Nuken rekker over hele kartet, også nøytrale områder
-      nuke: new Set(finnes.filter((o) => tilstand.omrader[o.id].clan_id !== klanId).map((o) => o.id)),
+      nuke: new Set(iStorm ? [] : finnes.filter((o) => tilstand.omrader[o.id].clan_id !== klanId).map((o) => o.id)),
       missil: new Set(
         finnes.filter((o) => tilstand.omrader[o.id].clan_id === klanId && !tilstand.missilforsvar.includes(o.id)).map((o) => o.id),
       ),
     }
-  }, [tilstand.omrader, tilstand.missilforsvar, klanId])
+  }, [tilstand.omrader, tilstand.missilforsvar, klanId, iStorm])
+
+  // Jordskjelvet kan ramme alle områder som har forsvarere, også nøytrale
+  const skjelvMal = useMemo(
+    () => new Set(OMRADER.filter((o) => (tilstand.omrader[o.id]?.defenders ?? 0) > 0).map((o) => o.id)),
+    [tilstand.omrader],
+  )
 
   const aktivtSikte = kanSpille ? sikter : null
+  const { setSikter: settSkjelvSikte } = sabotasje
 
   useEffect(() => {
-    if (!aktivtSikte) return
+    if (!aktivtSikte && !skjelvSikte) return
     const vedTast = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSikter(null)
+      if (e.key !== 'Escape') return
+      setSikter(null)
+      settSkjelvSikte(false)
     }
     window.addEventListener('keydown', vedTast)
     return () => window.removeEventListener('keydown', vedTast)
-  }, [aktivtSikte])
+  }, [aktivtSikte, skjelvSikte, settSkjelvSikte])
 
   function velgVare(vare: Vare) {
     setSvar(null)
@@ -158,8 +177,22 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
     }
   }
 
+  function jordskjelv(id: string) {
+    const navn = OMRADER.find((o) => o.id === id)!.navn
+    const forsvarere = tilstand.omrader[id]?.defenders ?? 0
+    const tap = forsvarere - Math.floor(forsvarere / 2)
+    void sabotasje.utfor(
+      { inngrep: 'jordskjelv', omrade: id },
+      `Jordskjelv i ${navn}? Området mister ${tap} av ${forsvarere} forsvarere.`,
+      `Jordskjelvet rammet ${navn}.`,
+    )
+  }
+
   function vedValgPaKart(id: string) {
-    if (!aktivtSikte) {
+    if (skjelvSikte) {
+      if (skjelvMal.has(id)) jordskjelv(id)
+    }
+    else if (!aktivtSikte) {
       setValgt(id)
       setSvar(null)
     }
@@ -168,6 +201,13 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
 
   const liste = rangering(tilstand, naa)
   const lagmedlemmer = klan ? tilstand.spillere.filter((s) => s.clan_id === klan.id).map((s) => s.username) : []
+  // Antallet ble låst da runden startet. Er det tomt (runder fra før kompensasjonen), vises ingenting.
+  const faktorer = klanfaktorer(tilstand.klanstorrelser)
+  const minFaktor = klanId ? (faktorer[klanId] ?? 1) : 1
+  const kartmal = skjelvSikte ? skjelvMal : aktivtSikte ? mal[aktivtSikte] : null
+  // Piratvarslene som gjelder nå. Et angrep fra havet rammer to områder, med et varsel for hvert. Et varsel forsvinner
+  // når piratene har gått i land.
+  const piratvarsler = aktiv ? effekter.filter((e) => e.effect === 'pirater_varsel') : []
 
   return (
     <div className="moc-spill">
@@ -179,7 +219,14 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
           <div className="moc-min-klan">
             <span className="moc-prikk" style={{ background: klan.color }} />
             <div>
-              <strong>{klan.name}</strong>
+              <strong>
+                {klan.name}
+                {minFaktor > 1 && (
+                  <span className="moc-klanbonus" title={bonusforklaring(minFaktor)}>
+                    {formaterFaktor(minFaktor)}
+                  </span>
+                )}
+              </strong>
               <small>{lagmedlemmer.join(', ')}</small>
             </div>
           </div>
@@ -194,6 +241,11 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
             </span>
           </div>
         )}
+        {aktiv && minStorm !== undefined && (
+          <div className="moc-storm-varsel" role="status">
+            <strong>Storm!</strong> Klanen din kan ikke angripe eller sende nuker på {klokke(minStorm)}.
+          </div>
+        )}
       </div>
 
       {!aktiv && liste[0] && (
@@ -203,19 +255,27 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
         </p>
       )}
 
+      {!aktiv && tilstand.runde && (
+        <Utmerkelser rundeId={tilstand.runde.id} klaner={tilstand.klaner} spillere={tilstand.spillere} spillerId={spillerId} />
+      )}
+
       <div className="moc-spillflate">
         <div className="moc-kartflate" ref={kartflate}>
-          <Kart
-            omrader={tilstand.omrader}
-            klaner={tilstand.klaner}
-            valgt={valgt}
-            angripbare={aktivtSikte ? INGEN : angripbare}
-            onVelg={vedValgPaKart}
-            missilforsvar={tilstand.missilforsvar}
-            mal={aktivtSikte ? mal[aktivtSikte] : null}
-            effekter={effekter}
-            onEffektFerdig={fjernEffekt}
-          />
+          <div className="moc-kartramme">
+            <Kart
+              omrader={tilstand.omrader}
+              klaner={tilstand.klaner}
+              valgt={valgt}
+              angripbare={kartmal ? INGEN : angripbare}
+              onVelg={vedValgPaKart}
+              missilforsvar={tilstand.missilforsvar}
+              mal={kartmal}
+              effekter={effekter}
+              onEffektFerdig={fjernEffekt}
+              stormKlaner={aktiv ? new Set(Object.keys(stormer)) : INGEN}
+            />
+            {piratvarsler.length > 0 && <Piratvarsel key={piratvarsler[0].id} varsler={piratvarsler} />}
+          </div>
           {(kanSpille || valgt) && (
             <Kontrollinje
               id={valgt}
@@ -223,6 +283,7 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
               klanId={klanId}
               kanSpille={kanSpille}
               kanAngripe={valgt !== null && angripbare.has(valgt)}
+              storm={minStorm}
               andel={andel}
               settAndel={setAndel}
               handling={handling}
@@ -240,6 +301,17 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
         </div>
 
         <aside className="moc-sidepanel">
+          {kanSabotere && (
+            <Sabotasjepanel
+              sabotasje={sabotasje}
+              liste={liste}
+              antallOmrader={Object.keys(tilstand.omrader).length}
+              stormer={stormer}
+              kanSikte={skjelvMal.size > 0}
+              visKart={() => kartflate.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
+            />
+          )}
+
           {kanSpille && (
             <Oppgavepanel
               tilstand={tilstand}
@@ -259,11 +331,19 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
               {liste.map(({ klan: k, poeng, omrader, forsvarere }) => (
                 <li key={k.id}>
                   <span className="moc-prikk" style={{ background: k.color }} />
-                  <span className="moc-stilling-navn">{k.name}</span>
+                  <span className="moc-stilling-navn">
+                    {k.name}
+                    {aktiv && stormer[k.id] !== undefined && (
+                      <span className="moc-storm-merke" title="Klanen kan ikke angripe eller sende nuker">
+                        storm {klokke(stormer[k.id])}
+                      </span>
+                    )}
+                  </span>
                   <span>
                     <strong>{poeng}</strong> poeng · {omrader} områder · {forsvarere} forsvarere
                   </span>
                   <span className="moc-stilling-lag">
+                    {tilstand.klanstorrelser[k.id] !== undefined && `${klanstorrelse(tilstand.klanstorrelser[k.id], faktorer[k.id])}: `}
                     {tilstand.spillere.filter((s) => s.clan_id === k.id).map((s) => s.username).join(', ')}
                   </span>
                 </li>
@@ -285,12 +365,54 @@ export default function Spillskjerm({ tilstand, spillerId, handling, settStatus,
   )
 }
 
+/**
+ * «Piratangrep!» med nedtelling til piratene går i land. Ligger i et hjørne av kartet og tar ikke imot klikk, så
+ * spillerne kan fortsette med det de holder på med. Viser alle områdene som er varslet, med nedtellingen til det
+ * siste varselet.
+ */
+function Piratvarsel({ varsler }: { varsler: Effekt[] }) {
+  const [naa, setNaa] = useState(() => Date.now())
+  useEffect(() => {
+    const tidtaker = setInterval(() => setNaa(Date.now()), 200)
+    return () => clearInterval(tidtaker)
+  }, [])
+  const sist = Math.max(...varsler.map((v) => v.mottatt))
+  const igjen = Math.ceil((sist + NEDTELLING_MS - naa) / 1000)
+  const navn = (id: string | null | undefined) => OMRADER.find((o) => o.id === id)?.navn
+  const fraHavet = varsler.filter((v) => !v.source_region_id).map((v) => navn(v.region_id))
+  const linjer = varsler.filter((v) => v.source_region_id).map((v) => `Fra ${navn(v.source_region_id)} mot ${navn(v.region_id)}`)
+  if (fraHavet.length === 1) linjer.unshift(`Et piratskip styrer mot ${fraHavet[0]}`)
+  else if (fraHavet.length > 1) {
+    linjer.unshift(`${fraHavet.length === 2 ? 'To' : fraHavet.length} piratskip styrer mot ${fraHavet.slice(0, -1).join(', ')} og ${fraHavet.at(-1)}`)
+  }
+
+  return (
+    <div className="moc-piratvarsel" role="alert">
+      <svg className="moc-piratvarsel-flagg" viewBox="-4 -18 28 32" aria-hidden="true">
+        <line x1={0} y1={12} x2={0} y2={-14} />
+        <path d="M0 -14 L20 -14 L17 -7 L20 0 L0 0 Z" />
+        <circle cx={8.5} cy={-8} r={3.2} />
+      </svg>
+      <div>
+        <strong>Piratangrep!</strong>
+        {linjer.map((linje) => (
+          <small key={linje}>{linje}</small>
+        ))}
+      </div>
+      <span className="moc-piratvarsel-tall" aria-hidden="true">
+        {igjen > 0 ? igjen : 'Nå!'}
+      </span>
+    </div>
+  )
+}
+
 function Kontrollinje({
   id,
   tilstand,
   klanId,
   kanSpille,
   kanAngripe,
+  storm,
   andel,
   settAndel,
   handling,
@@ -309,6 +431,8 @@ function Kontrollinje({
   klanId: string | null
   kanSpille: boolean
   kanAngripe: boolean
+  /** Sekunder igjen av stormen over klanen til spilleren, eller `undefined` uten storm. */
+  storm: number | undefined
   andel: number
   settAndel: (andel: number) => void
   handling: Handling
@@ -354,6 +478,7 @@ function Kontrollinje({
     }
     settStatus(data.status as unknown as Spillerstatus)
     if (erEgen) settSvar({ riktig: true, tekst: 'Forsvaret er forsterket.' })
+    else if (data.pirater) settSvar({ riktig: true, tekst: `Du jaget piratene fra ${omrade.navn}, og klanen fant ${PIRATBELONNING} gull!` })
     else if (data.erobret) settSvar({ riktig: true, tekst: `Du erobret ${omrade.navn}!` })
     else settSvar({ riktig: false, tekst: 'Forsvaret holdt, men de mistet soldater.' })
   }
@@ -401,15 +526,16 @@ function Kontrollinje({
           </>
         ) : omrade && status ? (
           <span>
-            <strong>{omrade.navn}</strong> · {eier ? eier.name : 'Nøytralt'} · {status.defenders} forsvarere
+            <strong>{omrade.navn}</strong> · {eier ? eier.name : status.pirates_since ? 'Pirater' : 'Nøytralt'} · {status.defenders} forsvarere
             {omrade.terreng > 1 && ` · terreng +${Math.round((omrade.terreng - 1) * 100)} %`}
             {harForsvar && ' · missilforsvar'}
+            {kanSpille && kanAngripe && status.pirates_since && ` · Jag piratene og finn ${PIRATBELONNING} gull`}
             {kanSpille && kanAngripe && (
               antall > styrke
                 ? <strong className="moc-kontroll-nok"> · Nok til å erobre</strong>
                 : ` · Du trenger minst ${styrke + 1}`
             )}
-            {kanSpille && !kanAngripe && !erEgen && ' · Grenser ikke til klanen din'}
+            {kanSpille && !kanAngripe && !erEgen && (storm !== undefined ? ` · Stormen hindrer angrep i ${klokke(storm)}` : ' · Grenser ikke til klanen din')}
             {erEgen && ' · 1 soldat = 1 forsvarer'}
           </span>
         ) : omrade ? (
@@ -516,6 +642,12 @@ function OppgaveTema({ tema, bonus }: { tema: string; bonus: boolean }) {
   )
 }
 
+/** « (områdebonus og klanbonus ×1,33)», eller tomt uten bonus. */
+function bonustekst(omradebonus: boolean, klanfaktor: number) {
+  const deler = [omradebonus && 'områdebonus', klanfaktor > 1 && `klanbonus ${formaterFaktor(klanfaktor)}`].filter(Boolean)
+  return deler.length ? ` (${deler.join(' og ')})` : ''
+}
+
 type AktivOppgave = { id: string; tema: string; sporsmal: string; valg: string[] | null; hint: string | null; felt: number | null }
 type Tilbakemelding = { riktig: boolean; tekst: string }
 
@@ -579,7 +711,7 @@ function Oppgavepanel({
     if (data.riktig) {
       setTilbakemelding({
         riktig: true,
-        tekst: `Riktig! +${data.soldater} soldater og +${data.gull} gull${data.bonus ? ' (områdebonus)' : ''}.`,
+        tekst: `Riktig! +${data.soldater} soldater og +${data.gull} gull${bonustekst(data.bonus === true, Number(data.klanbonus) || 1)}.`,
       })
       await hentOppgave()
     } else {
