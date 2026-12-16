@@ -1135,7 +1135,7 @@ grant execute on function
 to service_role;
 
 -- Pirater: av og til går pirater i land på to tilfeldige kystområder samtidig og tar dem, uansett hvem som eier dem,
--- hvor mange forsvarere som står der og om områdene har missilforsvar. Hver runde med pirater får minst ett slikt
+-- hvor mange forsvarere som står der og om områdene har missilforsvar. Hver runde med pirater får minst to slike
 -- angrep. Klanene kan ta et område tilbake med et vanlig angrep og får en liten gull-belønning (moc_attack). Pirater
 -- som ikke blir jaget, sprer seg sakte til naboområdene.
 -- Hvert angrep varsles 5 sekunder før det skjer (round_events.effect = 'pirater_varsel'), så klientene kan vise en
@@ -1169,6 +1169,8 @@ returns table (
   demo_chance numeric,
   -- Antall kystområder piratene går i land på i hvert angrep fra havet
   ships integer,
+  -- Så mange angrep fra havet får hver runde med pirater, så sant runden er lang nok (jobben går bare hvert minutt)
+  min_attacks integer,
   -- Hvor lenge piratene holder et område før de rykker fram til et naboområde
   spread_after interval,
   -- Nedtellingen før piratene går i land
@@ -1180,7 +1182,7 @@ language sql
 immutable
 set search_path = ''
 as $$
-  select interval '3 minutes', interval '2 minutes', 0.2, 0.2, 0.4, 2, interval '3 minutes', interval '5 seconds', 10
+  select interval '3 minutes', interval '2 minutes', 0.2, 0.2, 0.4, 2, 2, interval '3 minutes', interval '5 seconds', 10
 $$;
 
 -- Antall piratforsvarere når piratene tar et område. Litt flere enn det som stod der, men minst tre firedeler av
@@ -1275,7 +1277,8 @@ end;
 $$;
 
 -- Jobben moc-pirater, hvert minutt: varsler nye piratangrep. Høyst ett angrep per runde hvert minutt, og spredning går
--- foran nye angrep fra havet. Et angrep fra havet rammer flere kystområder samtidig, med et varsel for hvert.
+-- foran nye angrep fra havet, med mindre runden ellers ikke rekker å få min_attacks angrep fra havet. Et angrep fra
+-- havet rammer flere kystområder samtidig, med et varsel for hvert.
 create function public.moc_pirates_warn()
 returns void
 language plpgsql
@@ -1288,6 +1291,7 @@ declare
   v_quiet_end interval;
   v_chance numeric;
   v_checks_left integer;
+  v_needed integer;
   v_source text;
   v_target text;
   v_source_name text;
@@ -1309,18 +1313,29 @@ begin
     v_quiet_end := least(v_settings.quiet_end, (v_round.ends_at - v_round.started_at) * v_settings.quiet_share);
     continue when v_round.started_at > now() - v_quiet_start or v_round.ends_at < now() + v_quiet_end;
 
-    -- Piratene som har holdt et område lengst, rykker fram til et tilfeldig naboområde de ikke holder
+    -- Angrep fra havet runden mangler for å nå min_attacks. Varslene i et angrep legges inn i samme transaksjon, så de
+    -- har samme created_at. Jobben går hvert minutt, så det er så mange muligheter igjen som det er hele minutter igjen
+    -- av vinduet, pluss denne.
+    select greatest(v_settings.min_attacks - count(distinct e.created_at), 0) into v_needed
+      from public.round_events e
+      where e.round_id = v_round.id and e.effect = 'pirater_varsel' and e.source_region_id is null;
+    v_checks_left := greatest(floor(extract(epoch from v_round.ends_at - v_quiet_end - now()) / 60)::integer + 1, 1);
+
+    -- Piratene som har holdt et område lengst, rykker fram til et tilfeldig naboområde de ikke holder. Hoppes over når
+    -- runden trenger alle mulighetene som er igjen til angrep fra havet.
     v_source := null;
     v_target := null;
-    select rr.region_id, n.region_id into v_source, v_target
-      from public.round_regions rr
-      join public.regions g on g.id = rr.region_id
-      join public.round_regions n on n.round_id = rr.round_id and n.region_id = any (g.neighbors)
-      where rr.round_id = v_round.id
-        and rr.pirates_since <= now() - v_settings.spread_after
-        and n.pirates_since is null
-      order by rr.pirates_since, random()
-      limit 1;
+    if v_needed < v_checks_left then
+      select rr.region_id, n.region_id into v_source, v_target
+        from public.round_regions rr
+        join public.regions g on g.id = rr.region_id
+        join public.round_regions n on n.round_id = rr.round_id and n.region_id = any (g.neighbors)
+        where rr.round_id = v_round.id
+          and rr.pirates_since <= now() - v_settings.spread_after
+          and n.pirates_since is null
+        order by rr.pirates_since, random()
+        limit 1;
+    end if;
 
     if v_target is not null then
       insert into public.round_pirate_landings (round_id, region_id, source_region_id, lands_at)
@@ -1340,15 +1355,9 @@ begin
 
     -- Ellers kommer det av og til nye pirater fra havet
     v_chance := case when v_round.is_demo then v_settings.demo_chance else v_settings.chance end;
-    -- Til det første angrepet fra havet har kommet, øker sjansen, så det er sikkert ved siste mulighet. Jobben går
-    -- hvert minutt, så det er så mange muligheter igjen som det er hele minutter igjen av vinduet, pluss denne.
-    if not exists (
-      select 1 from public.round_events e
-        where e.round_id = v_round.id and e.effect = 'pirater_varsel' and e.source_region_id is null
-    ) then
-      v_checks_left := floor(extract(epoch from v_round.ends_at - v_quiet_end - now()) / 60)::integer + 1;
-      v_chance := greatest(v_chance, 1.0 / greatest(v_checks_left, 1));
-    end if;
+    -- Til runden har fått min_attacks angrep fra havet, øker sjansen, så de manglende angrepene er sikre når det bare er
+    -- like mange muligheter igjen
+    v_chance := greatest(v_chance, v_needed::numeric / v_checks_left);
     continue when random() >= v_chance;
 
     for v_target, v_target_name in
